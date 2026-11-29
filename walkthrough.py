@@ -17,6 +17,8 @@ BUBBLE_WIDTH = 330
 ARROW = 14
 GAP = 6
 RING = 3
+# Set by style(); the app passes its palette so this module never imports desktop.
+COLORS = {"background": "#f5f6f8", "surface": "#ffffff", "accent": "#2f6fed"}
 
 
 def preferences_path(settings_dir):
@@ -139,8 +141,8 @@ class Tour:
         bubble = self.bubble = tk.Toplevel(self.root)
         bubble.overrideredirect(True)
         bubble.attributes("-topmost", True)
-        bubble.configure(background=_color(self.root, "BG"))
-        canvas = self.canvas = tk.Canvas(bubble, highlightthickness=0, background=_color(self.root, "BG"))
+        bubble.configure(background=COLORS["background"])
+        canvas = self.canvas = tk.Canvas(bubble, highlightthickness=0, background=COLORS["background"])
         canvas.pack(fill="both", expand=True)
         card = ttk.Frame(canvas, padding=(16, 14, 16, 12), style="Tour.TFrame")
         ttk.Label(card, text=f"Step {self.index + 1} of {len(self.items)}", style="TourStep.TLabel").pack(anchor="w")
@@ -207,7 +209,7 @@ class Tour:
                 offset = (ARROW if side == "right" else 0, 0)
         canvas.configure(width=total_w, height=total_h)
         ox, oy = offset
-        fill, edge = _color(self.root, "SURFACE"), _color(self.root, "ACCENT")
+        fill, edge = COLORS["surface"], COLORS["accent"]
         canvas.create_rectangle(ox + 1, oy + 1, ox + width - 1, oy + height - 1, fill=fill, outline=edge, width=2, tags="shape")
         if side is not None:
             # The pointer: a filled triangle from the bubble's edge to the target.
@@ -241,7 +243,7 @@ class Tour:
         ring = self.ring = tk.Toplevel(self.root)
         ring.overrideredirect(True)
         ring.attributes("-topmost", True)
-        accent = _color(self.root, "ACCENT")
+        accent = COLORS["accent"]
         width, height = int(bw) + 2 * (RING + 2), int(bh) + 2 * (RING + 2)
         ring.geometry(f"{width}x{height}+{int(bx) - RING - 2}+{int(by) - RING - 2}")
         try:
@@ -272,13 +274,9 @@ class Tour:
             self.on_finish()
 
 
-def _color(root, name):
-    import desktop
-    return getattr(desktop, name)
-
-
-def style(style_object, font, colors):
+def style(style_object, font, colors, background=None):
     surface, text, muted, accent = colors
+    COLORS.update(surface=surface, accent=accent, background=background or surface)
     style_object.configure("Tour.TFrame", background=surface)
     style_object.configure("TourStep.TLabel", background=surface, foreground=accent, font=(font, 10, "bold"))
     style_object.configure("TourTitle.TLabel", background=surface, foreground=text, font=(font, 14, "bold"))

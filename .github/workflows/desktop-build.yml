@@ -1,0 +1,133 @@
+# Builds the downloadable Mac and Windows apps on GitHub's machines.
+# Run it from the Actions tab (Run workflow) for test builds, or push a tag such as
+# v1.2.0-prototype to publish a release. Uses synthetic fixtures only; never add patient data.
+name: Build QwikCap desktop
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+  pull_request:
+    paths: ['build_desktop.py', 'packaging/**', '.github/workflows/desktop-build.yml', 'requirements*.txt']
+
+permissions:
+  contents: read
+
+jobs:
+  native-build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            label: Mac-arm64
+          - os: windows-2022
+            label: Windows-x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      QWIKCAP_REVIEW_LOG: 'off'
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Set up Python 3.12
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+      - name: Install build dependencies
+        run: python -m pip install -r requirements-build.txt
+      - name: Version
+        id: version
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then version="${GITHUB_REF_NAME#v}"; else version="0.0.0-dev.${GITHUB_SHA::7}"; fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Verify native Tk is available
+        run: python -c "import tkinter as tk; root = tk.Tk(); root.withdraw(); root.update(); root.destroy()"
+      - name: Run tests
+        run: python -m unittest discover -s tests
+
+      - name: Install Tesseract OCR to ship with the Windows app
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco install tesseract --no-progress -y
+          $folder = "$env:ProgramFiles\Tesseract-OCR"
+          & "$folder\tesseract.exe" --version
+          "TESSERACT_DIR=$folder" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Build Mac app
+        if: runner.os == 'macOS'
+        run: python build_desktop.py --work-dir work/desktop-build --dist-dir dist/desktop
+      - name: Build Windows app
+        if: runner.os == 'Windows'
+        run: python build_desktop.py --work-dir work/desktop-build --dist-dir dist/desktop --tesseract "$TESSERACT_DIR"
+
+      - name: Check the packaged app with fictional forms
+        run: |
+          if [[ "$RUNNER_OS" == "macOS" ]]; then bundle=dist/desktop/QwikCap.app; else bundle=dist/desktop/QwikCap; fi
+          python verify_desktop_bundle.py "$bundle" --output work/verification
+      - name: Check the bundled Tesseract runs
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: '& dist/desktop/QwikCap/_internal/tesseract/tesseract.exe --list-langs'
+
+      - name: Make Mac disk image
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p work/dmg dist/release
+          ditto dist/desktop/QwikCap.app work/dmg/QwikCap.app
+          ln -s /Applications work/dmg/Applications
+          hdiutil create -volname QwikCap -srcfolder work/dmg -format UDZO -ov "dist/release/QwikCap-${{ matrix.label }}.dmg"
+      - name: Make Windows installer and portable ZIP
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist/release | Out-Null
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup --version 6.7.4 --no-progress -y
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          $iscc = @(
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
+            (Get-Command iscc.exe -ErrorAction SilentlyContinue).Source
+          ) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+          if (-not $iscc) {
+            throw "Inno Setup 6 compiler (ISCC.exe) not found after installation."
+          }
+          & $iscc "/DAppVersion=${{ steps.version.outputs.version }}" "/DSourceDir=$PWD\dist\desktop\QwikCap" "/DOutputDir=$PWD\dist\release" packaging\windows-installer.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Compress-Archive -Path dist/desktop/QwikCap -DestinationPath "dist/release/QwikCap-${{ matrix.label }}.zip"
+      - name: Keep the downloads
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: QwikCap-${{ matrix.label }}
+          path: dist/release/*
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: native-build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Collect the downloads
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: release
+          merge-multiple: true
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd release
+          sha256sum * > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --prerelease \
+            --title "QwikCap ${GITHUB_REF_NAME#v}" --generate-notes *

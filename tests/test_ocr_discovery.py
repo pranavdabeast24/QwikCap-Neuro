@@ -73,6 +73,30 @@ class OCRDiscoveryTests(unittest.TestCase):
                 program.unlink()
                 self.assertEqual(pipeline._tesseract_path(), str(local.resolve()))
 
+    def test_windows_app_finds_its_bundled_tesseract(self):
+        with tempfile.TemporaryDirectory() as folder:
+            app = Path(folder) / "QwikCap"
+            bundled = app / "_internal/tesseract/tesseract.exe"
+            bundled.parent.mkdir(parents=True)
+            bundled.write_bytes(b"fictional executable marker")
+            bundled.chmod(0o700)
+            installed = Path(folder) / "Program Files/Tesseract-OCR/tesseract.exe"
+            installed.parent.mkdir(parents=True)
+            installed.write_bytes(b"fictional executable marker")
+            installed.chmod(0o700)
+            environment = {"ProgramFiles": str(Path(folder) / "Program Files")}
+            # Both the window (QwikCap.exe) and its worker (_internal/helpers/FormbridgeWorker.exe) find it.
+            for executable in (app / "QwikCap.exe", app / "_internal/helpers/FormbridgeWorker.exe"):
+                with self.subTest(executable=executable.name), patch.dict(os.environ, environment, clear=True), \
+                        patch.object(sys, "platform", "win32"), patch.object(sys, "frozen", True, create=True), \
+                        patch.object(sys, "executable", str(executable)), patch.object(pipeline.shutil, "which", return_value=None):
+                    self.assertEqual(pipeline._tesseract_path(), str(bundled.resolve()))
+            bundled.unlink()
+            with patch.dict(os.environ, environment, clear=True), patch.object(sys, "platform", "win32"), \
+                    patch.object(sys, "frozen", True, create=True), patch.object(sys, "executable", str(app / "QwikCap.exe")), \
+                    patch.object(pipeline.shutil, "which", return_value=None):
+                self.assertEqual(pipeline._tesseract_path(), str(installed.resolve()))
+
     def test_invalid_explicit_override_is_fail_closed(self):
         for override in ("", "tesseract.exe", "/missing/tesseract.exe"):
             with self.subTest(override=override), patch.dict(os.environ, {"FORMBRIDGE_TESSERACT": override}, clear=True), patch.object(pipeline.shutil, "which") as search:

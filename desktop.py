@@ -222,7 +222,7 @@ class DesktopApp:
             style.configure(f"{orient}.TScrollbar", troughcolor=BG, background="#cdd3dc", bordercolor=BG, lightcolor="#cdd3dc",
                             darkcolor="#cdd3dc", gripcount=0, arrowsize=9, width=9)
             style.map(f"{orient}.TScrollbar", background=[("active", "#aeb6c2")])
-        walkthrough.style(style, font, (SURFACE, TEXT, MUTED, ACCENT))
+        walkthrough.style(style, font, (SURFACE, TEXT, MUTED, ACCENT), background=BG)
 
     @staticmethod
     def _tree(parent, columns, headings, widths, height=8):
