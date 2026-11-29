@@ -21,6 +21,7 @@ from pathlib import Path
 import re
 import shutil
 import sys
+import tempfile
 import time
 
 MAX_TEMPLATE = 4 * 1024 * 1024
@@ -30,7 +31,7 @@ METADATA_COLUMNS = {"redcap_repeat_instrument", "redcap_repeat_instance", "redca
                     "redcap_event_name", "redcap_survey_identifier"}
 SKIPPED_TYPES = {"descriptive", "calc", "file", "sql"}
 DICTIONARY_COLUMNS = ("Variable / Field Name", "Form Name", "Field Type", "Field Label")
-SAVED_TEMPLATE, SAVED_DICTIONARY, SAVED_INFO = "import-template", "data-dictionary.csv", "setup.json"
+SAVED_TEMPLATE, SAVED_DICTIONARY, SAVED_INFO = "import-template", "data-dictionary", "setup.json"
 
 
 class SetupError(ValueError):
@@ -124,8 +125,13 @@ def check_specification_type(path):
 def read_dictionary(path):
     """REDCap Codebook PDF or Data Dictionary CSV → (fields, forms, skipped). Checkbox fields expand to name___code."""
     check_specification_type(path)
-    data = _read(path, MAX_DICTIONARY if Path(path).suffix.lower() == ".csv" else 4 * MAX_DICTIONARY)
-    if Path(path).suffix.lower() == ".pdf":
+    path = Path(path)
+    is_pdf = path.suffix.lower() == ".pdf"
+    if not is_pdf:
+        with open(path, "rb") as handle:
+            is_pdf = handle.read(5) == b"%PDF-"
+    data = _read(path, 4 * MAX_DICTIONARY if is_pdf else MAX_DICTIONARY)
+    if is_pdf:
         import redcap_codebook
         try:
             rows = redcap_codebook.read_codebook(path)
@@ -263,17 +269,33 @@ def save(template_path, dictionary_path, folder=None):
     folder = Path(settings_dir() if folder is None else folder)
     folder.mkdir(parents=True, exist_ok=True)
     suffix = Path(template_path).suffix.lower() if Path(template_path).suffix.lower() in {".csv", ".xlsx"} else ".csv"
-    template_copy, dictionary_copy = folder / (SAVED_TEMPLATE + suffix), folder / SAVED_DICTIONARY
-    for stale in folder.glob(SAVED_TEMPLATE + ".*"):
-        if stale != template_copy:
-            stale.unlink()
-    shutil.copyfile(template_path, template_copy)
-    shutil.copyfile(dictionary_path, dictionary_copy)
+    # Keep each file's own type: the codebook is a PDF, the data dictionary a CSV.
+    kind = ".pdf" if Path(dictionary_path).suffix.lower() == ".pdf" else ".csv"
+    template_copy, dictionary_copy = folder / (SAVED_TEMPLATE + suffix), folder / (SAVED_DICTIONARY + kind)
+    staged = []
+    try:
+        for src, dst in ((template_path, template_copy), (dictionary_path, dictionary_copy)):
+            fd, tmp_name = tempfile.mkstemp(dir=folder)
+            tmp = Path(tmp_name)
+            staged.append((tmp, dst))
+            os.close(fd)
+            shutil.copyfile(src, tmp)
+        for tmp, dst in staged:
+            os.replace(tmp, dst)
+    except BaseException:
+        for tmp, _ in staged:
+            tmp.unlink(missing_ok=True)
+        raise
     info = {"format": 1, "configuredAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "templateName": Path(template_path).name, "dictionaryName": Path(dictionary_path).name,
             "templateSHA256": hashlib.sha256(template_copy.read_bytes()).hexdigest(),
             "dictionarySHA256": hashlib.sha256(dictionary_copy.read_bytes()).hexdigest()}
     (folder / SAVED_INFO).write_text(json.dumps(info, indent=2))
+    for base, keep in ((SAVED_TEMPLATE, template_copy), (SAVED_DICTIONARY, dictionary_copy)):
+        keep_resolved = keep.resolve()
+        for stale in folder.glob(base + ".*"):
+            if stale.resolve() != keep_resolved:
+                stale.unlink()
     return info
 
 
@@ -285,12 +307,30 @@ def saved(folder=None):
         template = next(folder.glob(SAVED_TEMPLATE + ".*"))
     except (OSError, ValueError, StopIteration):
         return None
-    dictionary = folder / SAVED_DICTIONARY
-    return (template, dictionary, info) if dictionary.is_file() else None
+    name = info.get("dictionaryName", "") if isinstance(info, dict) else ""
+    preferred = Path(name).suffix.lower() if isinstance(name, str) else ""
+    order = (".csv", ".pdf") if preferred == ".csv" else (".pdf", ".csv")
+    dictionary = next((folder / (SAVED_DICTIONARY + ext) for ext in order
+                       if (folder / (SAVED_DICTIONARY + ext)).is_file()), None)
+    if dictionary is None:
+        return None
+    if dictionary.suffix == ".csv":
+        # Earlier versions saved the codebook PDF under the .csv name; give it its real type back.
+        try:
+            with open(dictionary, "rb") as handle:
+                is_pdf = handle.read(5) == b"%PDF-"
+        except OSError:
+            return None
+        if is_pdf:
+            try:
+                dictionary = dictionary.replace(dictionary.with_suffix(".pdf"))
+            except OSError:
+                pass
+    return template, dictionary, info
 
 
 def forget(folder=None):
     folder = Path(settings_dir() if folder is None else folder)
-    for path in list(folder.glob(SAVED_TEMPLATE + ".*")) + [folder / SAVED_DICTIONARY, folder / SAVED_INFO]:
+    for path in list(folder.glob(SAVED_TEMPLATE + ".*")) + list(folder.glob(SAVED_DICTIONARY + ".*")) + [folder / SAVED_INFO]:
         if path.exists():
             path.unlink()

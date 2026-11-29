@@ -3,6 +3,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(Path(__file__).parent)]
@@ -93,6 +94,61 @@ class FilesTests(unittest.TestCase):
         self.assertEqual(loaded["templateName"], info["templateName"])
         redcap_setup.forget(settings)
         self.assertIsNone(redcap_setup.saved(settings))
+
+    def test_saved_codebook_keeps_pdf_type(self):
+        settings = self.dir / "settings"
+        codebook = self.dir / "Project Codebook.pdf"
+        codebook.write_bytes(b"%PDF-1.4\n% codebook stand-in\n")
+        redcap_setup.save(SAMPLE_TEMPLATE, codebook, settings)
+        _template, dictionary, _info = redcap_setup.saved(settings)
+        self.assertEqual(dictionary.name, "data-dictionary.pdf")
+        # Switching to a Data Dictionary CSV replaces the saved codebook, and back again.
+        redcap_setup.save(SAMPLE_TEMPLATE, SAMPLE_DICTIONARY, settings)
+        self.assertEqual(sorted(path.name for path in settings.glob("data-dictionary.*")), ["data-dictionary.csv"])
+        redcap_setup.save(SAMPLE_TEMPLATE, codebook, settings)
+        self.assertEqual(sorted(path.name for path in settings.glob("data-dictionary.*")), ["data-dictionary.pdf"])
+        # When both exist, setup.json's dictionaryName picks which one saved() returns.
+        redcap_setup.save(SAMPLE_TEMPLATE, SAMPLE_DICTIONARY, settings)
+        (settings / "data-dictionary.pdf").write_bytes(codebook.read_bytes())
+        _template, dictionary, _info = redcap_setup.saved(settings)
+        self.assertEqual(dictionary.name, "data-dictionary.csv")
+        (settings / "data-dictionary.pdf").unlink()
+        # A codebook an earlier version saved under the .csv name is recognised and renamed;
+        # if renaming fails, saved() keeps returning the .csv path and read_dictionary() sniffs it as PDF.
+        (settings / "data-dictionary.csv").write_bytes(codebook.read_bytes())
+        with mock.patch.object(Path, "replace", side_effect=PermissionError):
+            _template, dictionary, _info = redcap_setup.saved(settings)
+        self.assertEqual(dictionary.name, "data-dictionary.csv")
+        with self.assertRaisesRegex(redcap_setup.SetupError, "could not be opened"):
+            redcap_setup.read_dictionary(dictionary)
+        _template, dictionary, _info = redcap_setup.saved(settings)
+        self.assertEqual(dictionary.name, "data-dictionary.pdf")
+        redcap_setup.forget(settings)
+        self.assertEqual(list(settings.glob("data-dictionary.*")), [])
+
+    def test_save_reusing_saved_copy_and_failed_copy_preserves_existing(self):
+        settings = self.dir / "settings"
+        codebook = self.dir / "Project Codebook.pdf"
+        codebook.write_bytes(b"%PDF-1.4\n% codebook stand-in\n")
+        redcap_setup.save(SAMPLE_TEMPLATE, codebook, settings)
+        saved_template, _dictionary, _info = redcap_setup.saved(settings)
+        # Re-saving when template_path is already the saved copy must not raise SameFileError or lose data.
+        redcap_setup.save(saved_template, SAMPLE_DICTIONARY, settings)
+        template, dictionary, _info = redcap_setup.saved(settings)
+        self.assertEqual((template.read_bytes(), dictionary.read_bytes()), (SAMPLE_TEMPLATE.read_bytes(), SAMPLE_DICTIONARY.read_bytes()))
+        # A failed copy leaves the earlier saved files intact and cleans up temp files.
+        before = sorted(path.name for path in settings.iterdir())
+        with self.assertRaises(OSError):
+            redcap_setup.save(saved_template, self.dir / "missing.csv", settings)
+        self.assertEqual(sorted(path.name for path in settings.iterdir()), before)
+        template, dictionary, _info = redcap_setup.saved(settings)
+        self.assertEqual((template.read_bytes(), dictionary.read_bytes()), (SAMPLE_TEMPLATE.read_bytes(), SAMPLE_DICTIONARY.read_bytes()))
+
+    def test_sniffed_pdf_under_csv_uses_pdf_size_limit(self):
+        legacy = self.dir / "data-dictionary.csv"
+        legacy.write_bytes(b"%PDF-1.4\n" + b"0" * redcap_setup.MAX_DICTIONARY)
+        with self.assertRaisesRegex(redcap_setup.SetupError, "could not be opened"):
+            redcap_setup.read_dictionary(legacy)
 
 
 class SessionTests(unittest.TestCase):
