@@ -6,7 +6,7 @@ This example uses five fictional PDFs included with the source download.
 ## Add the sample forms
 
 1. If a project is already open, save it, then choose **File > New project**.
-2. Click **Add documents…**.
+2. Click **Add documents**.
 3. Open `datasets/sih-clinic-synthetic/train/forms/` in the source folder.
 4. Select `doc_11.pdf`, `doc_12.pdf`, `doc_13.pdf`, `doc_18.pdf`, and `doc_24.pdf`.
    Hold Command on Mac or Ctrl on Windows to select several files.
@@ -33,10 +33,11 @@ To add a missing form later, remove that patient's row and import the complete s
    The app shows each allowed label and code. Enter dates as `YYYY-MM-DD`.
 3. If the answer box covers the wrong area, click **Redraw answer area**.
    Drag around the correct answer on the source page, then check the new suggestion.
-4. Click **Confirm & next** for every answer in the review list.
+4. Click **Confirm N matched** to confirm every answer the reader matched to a source box.
+   The list then shows only answers that still need a look. Check each highlighted row and click **Confirm & next**.
    For a required source blank, the button reads **Confirm blank & next**.
    Leave a source blank empty. A blank does not mean zero or No.
-5. If a supported form is missing a field, choose **Answer tools… > Add PACE field…**.
+5. If a supported form is missing a field, right-click an answer and choose **Add PACE field…**.
    Choose the exact PACE field, draw its answer area on the correct page, and review the suggestion.
 6. Enter your name in **Reviewer**, then click **Approve patient**.
 
@@ -45,9 +46,9 @@ Resolve identity conflicts against the original documents. Editing the MRN does 
 
 ## Save your work
 
-Choose **Layouts… > Save form layout…** to reuse corrected answer boxes on matching forms.
+Choose **Advanced > PACE fields and layouts > Save form layout…** to reuse corrected answer boxes on matching forms.
 The layout contains rules and form anchors, without patient answers or documents.
-In the next project, choose **Layouts… > Load form layout…** before adding the forms.
+In the next project, choose **Advanced > PACE fields and layouts > Load form layout…** before adding the forms.
 The app applies a saved box only when the form anchors match. Review every new answer.
 
 Choose **File > Save project as…** to keep the original PDFs, answers, layouts, and unfinished review.
@@ -57,10 +58,10 @@ Reopening clears the previous confirmations and approvals.
 
 ## Export the patient row
 
-Open **Map & export** after approving the patient. The supplied PACE columns and assignments are already loaded.
+Open **Export** after approving the patient. The supplied PACE columns and assignments are already loaded.
 
 - For the supplied REDCap CSV, inspect the **Populated preview**, click **Confirm column mapping**, then **Export CSV…**.
-- For an Excel workbook, click **Use fields as columns** first. Inspect the **Populated preview**, click **Confirm column mapping**, then **Export XLSX…**.
+- For an Excel workbook, inspect the **Populated preview**, click **Confirm column mapping**, then **Export XLSX…**. It has the same 512 columns as the CSV.
 
 Check the saved file. This example produces one patient row with 512 columns, plus the header row.
 CSV files also open in Excel.

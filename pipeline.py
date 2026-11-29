@@ -20,11 +20,13 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import uuid
 import sys
 from typing import Any
 
 from PIL import Image, ImageOps, UnidentifiedImageError
 from neurology_profile import extract as extract_neurology
+import raster_marks
 from extraction_profiles import (PROFILES, profile_id, is_profile, is_patient_profile,
                                  is_clinic_profile, is_auto_profile, applicable_fields)
 from limits import MAX_FIELDS, MAX_SCHEMA_BYTES, MAX_PAGES, MAX_RENDER_PIXELS, MAX_ASSET_BYTES
@@ -100,14 +102,31 @@ def _vision_available() -> bool:
     )
 
 
+def _ocr_engine() -> tuple[str, str | None]:
+    """Choose the local OCR engine: ("apple-vision" | "tesseract" | "unavailable", tesseract path).
+
+    On macOS, Apple Vision reads handwriting-style answers and sticker dates more reliably than
+    Tesseract, so it is preferred when available. FORMBRIDGE_TESSERACT (an explicit executable) or
+    FORMBRIDGE_OCR_ENGINE=tesseract keeps Tesseract.
+    """
+    tesseract = _tesseract_path()
+    forced_tesseract = "FORMBRIDGE_TESSERACT" in os.environ or os.environ.get("FORMBRIDGE_OCR_ENGINE", "").casefold() == "tesseract"
+    vision = not forced_tesseract and _vision_available()
+    if vision and (sys.platform == "darwin" or not tesseract):
+        return "apple-vision", None
+    if tesseract:
+        return "tesseract", tesseract
+    return "unavailable", None
+
+
 def capabilities() -> dict[str, Any]:
     """Describe detected local capabilities without starting or downloading OCR."""
-    tesseract = _tesseract_path()
-    vision = "FORMBRIDGE_TESSERACT" not in os.environ and _vision_available()
+    engine, _ = _ocr_engine()
+    tesseract = vision = engine != "unavailable"
     return {
         "pdf": pdfium is not None and PdfReader is not None,
         "ocr": bool(tesseract or vision),
-        "ocrEngine": "tesseract" if tesseract else "apple-vision" if vision else None,
+        "ocrEngine": None if engine == "unavailable" else engine,
         "ocrDetected": bool(tesseract or vision),
         "ocrOperational": _OCR_LAST_OPERATIONAL,
         "ocrStatus": "verified" if _OCR_LAST_OPERATIONAL is True else "last-attempt-failed" if _OCR_LAST_OPERATIONAL is False else "detected-not-verified" if tesseract or vision else "unavailable",
@@ -277,6 +296,39 @@ def _tesseract_lines(path: Path, width: int, height: int, executable: str, *, la
     return [_line(words) for words in groups.values() if words]
 
 
+def _merge_rows(lines: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Join OCR blocks that share a printed row into one left-to-right line.
+
+    Apple Vision returns a label ("MRN") and its value ("02521199") as separate blocks when they
+    are spaced apart. PDF text layers and Tesseract keep them on one line, which the identity and
+    form readers expect, so rows are rebuilt from the word boxes.
+    """
+    rows: list[list[dict[str, Any]]] = []
+    for line in sorted(lines, key=lambda item: (item["y"] + item["height"] / 2, item["x"])):
+        center, height = line["y"] + line["height"] / 2, line["height"]
+        for row in rows:
+            anchor = row[0]
+            anchor_center = anchor["y"] + anchor["height"] / 2
+            if abs(center - anchor_center) <= .5 * min(height, anchor["height"]):
+                row.append(line)
+                break
+        else:
+            rows.append([line])
+    merged = []
+    for row in rows:
+        row.sort(key=lambda item: item["x"])
+        words = [word for item in row for word in item["words"]]
+        merged.append(row[0] if len(row) == 1 else _line(words, " ".join(item["text"] for item in row)))
+    # Rows are already top-to-bottom and each row left-to-right, like a PDF text layer. Sorting by
+    # raw y would put "First name" (a pixel higher) before "Last name" on the same printed row.
+    return merged
+
+
+# Apple Vision sometimes returns handwritten English as look-alike Cyrillic ("попе" for "none").
+# The supported forms are English-only, so map those letters back to Latin in OCR text.
+_CONFUSABLES = str.maketrans("аеорсухпнкмтвАЕОРСУХПНКМТВ", "aeopcyxnnkmtbAEOPCYXNHKMTB")
+
+
 def _vision_lines(path: Path) -> list[dict[str, Any]]:
     import json
 
@@ -307,7 +359,7 @@ def _vision_lines(path: Path) -> list[dict[str, Any]]:
         for item in entry.get("words", []):
             try:
                 coords = [float(item[key]) for key in ("x", "y", "width", "height")]
-                text = str(item["text"]).strip()
+                text = str(item["text"]).strip().translate(_CONFUSABLES)
             except (ValueError, TypeError, KeyError):
                 continue
             if text and all(math.isfinite(n) for n in coords):
@@ -316,19 +368,62 @@ def _vision_lines(path: Path) -> list[dict[str, Any]]:
         if word_count > MAX_WORDS:
             raise DocumentError("Local OCR produced too many words on this page.")
         if words:
-            lines.append(_line(words, str(entry.get("text", ""))))
-    return lines
+            lines.append(_line(words, str(entry.get("text", "")).translate(_CONFUSABLES)))
+    return _merge_rows(lines)
+
+
+def _skew_angle(image: Image.Image) -> float:
+    """Page tilt in degrees: the rotation at which ink rows are sharpest (projection profile)."""
+    small = image.convert("L")
+    small.thumbnail((700, 700))
+    ink = small.point(lambda value: 255 if value < 150 else 0)
+    def sharpness(angle: float) -> float:
+        rows = list(ink.rotate(angle, resample=Image.Resampling.BILINEAR, fillcolor=0).resize((1, ink.height), Image.Resampling.BOX).getdata())
+        mean = sum(rows) / len(rows)
+        return sum((row - mean) ** 2 for row in rows)
+    best = max((step / 10 for step in range(-30, 31)), key=sharpness)
+    return best if sharpness(best) > sharpness(0) * 1.02 else 0.0
+
+
+def _deskew(path: Path) -> float:
+    """Straighten a scanned page in place (|tilt| <= 3 degrees) so rules and boxes are axis-aligned."""
+    with Image.open(path) as image:
+        angle = _skew_angle(image)
+        if abs(angle) < .15:
+            return 0.0
+        straight = image.convert("RGB").rotate(angle, resample=Image.Resampling.BICUBIC, fillcolor="white")
+    straight.save(path, "PNG")
+    os.chmod(path, 0o600)
+    return angle
+
+
+def _crop_reader(path: Path, folder: Path):
+    """OCR a small pixel crop (enlarged, with a white margin) and return its text."""
+    def read(left: int, top: int, right: int, bottom: int) -> str:
+        if right - left < 4 or bottom - top < 4:
+            return ""
+        target = folder / f"crop-{uuid.uuid4().hex}.png"
+        try:
+            with Image.open(path) as image:
+                crop = image.crop((left, top, right, bottom))
+                crop = crop.resize((crop.width * 3, crop.height * 3), Image.Resampling.LANCZOS)
+                ImageOps.expand(crop.convert("RGB"), border=40, fill="white").save(target, "PNG")
+            os.chmod(target, 0o600)
+            lines, _method, _issue = _ocr(target, (right - left) * 3 + 80, (bottom - top) * 3 + 80)
+            return " ".join(line["text"] for line in lines)
+        finally:
+            target.unlink(missing_ok=True)
+    return read
 
 
 def _ocr(path: Path, width: int, height: int, *, layout: _OCRLayout = _OCRLayout.BLOCK) -> tuple[list[dict[str, Any]], str, str | None]:
     global _OCR_LAST_OPERATIONAL
-    executable = _tesseract_path()
-    method = "tesseract" if executable else "apple-vision" if "FORMBRIDGE_TESSERACT" not in os.environ and _vision_available() else "unavailable"
+    method, executable = _ocr_engine()
     if method == "unavailable":
         _OCR_LAST_OPERATIONAL = False
         return [], method, "Local OCR is unavailable. Install Tesseract locally to read scanned pages; manual entry remains available."
     try:
-        lines = _tesseract_lines(path, width, height, executable, layout=layout) if executable else _vision_lines(path)
+        lines = _tesseract_lines(path, width, height, executable, layout=layout) if method == "tesseract" else _vision_lines(path)
         _OCR_LAST_OPERATIONAL = True
         return lines, method, None if lines else "Local OCR found no readable text on this page."
     except subprocess.TimeoutExpired:
@@ -1007,11 +1102,17 @@ def process_document(data: bytes, filename: str, schema: list, asset_dir: Path, 
         pipeline.append({"stage": "Render pages", "status": "complete", "detail": f"Rendered {len(pages)} page(s) into bounded local PNG previews."})
         for page in pages:
             if page["method"] is None:
+                if pdf_options.get("capture_clinic"):
+                    page["deskew"] = _deskew(page["path"])
                 layout = _OCRLayout.SPARSE if page["page"] in multicolumn_pages else _OCRLayout.BLOCK
                 lines, method, issue = _ocr(page["path"], page["width"], page["height"], layout=layout)
                 page["lines"], page["method"] = lines, method
                 if issue:
                     issues.append(f"Page {page['page']}: {issue}")
+                elif lines and pdf_options.get("capture_clinic"):
+                    # Scans carry ticks and pen circles only as pixels; recover them as the
+                    # same controls/selections a text PDF provides.
+                    page.update(raster_marks.analyze(page["path"], lines, _crop_reader(page["path"], folder)))
         # Native text can cover only a heading while answers remain in a raster.
         # Keep OCR as a distinct mapping layer: concatenating both layers would
         # duplicate region answers and lose the method behind each suggestion.

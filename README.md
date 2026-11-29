@@ -1,55 +1,72 @@
-# QwikCap v1 prototype
+# QwikCap
 
-QwikCap is a desktop app that copies suggested answers from PDF forms into a PACE spreadsheet.
-You check each answer beside its source before you export.
-Files are processed on your computer.
+QwikCap reads scanned patient forms and fills in the answers for your REDCap project.
+You check the answers it highlights, approve each patient, and export a file ready for REDCap's Data Import Tool.
+Everything runs on your computer. No patient data is sent anywhere.
 
-## Open the app
+## 1. Install and open
 
-1. Open the [updated prototype release](https://github.com/pranavdabeast24/capitolinus-form-extraction/releases/tag/v1.1.1-prototype). Sign in to GitHub with access to this private repository.
-2. Download the ZIP for your computer and extract it.
-3. On an Apple Silicon Mac, open **QwikCap.app**. On 64-bit Windows, open **QwikCap/QwikCap.exe**. Keep the whole extracted folder together.
+On a Mac or Windows PC with Python 3.12:
 
-The packaged app does not need Python or Excel.
-To run a clone or edit the software, follow [Run from source](docs/GETTING_STARTED.md).
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python desktop.py
+```
 
-## Process a document
+On Windows, use `.venv\Scripts\python.exe` in place of `.venv/bin/python`. [More setup help](docs/GETTING_STARTED.md).
 
-1. Click **Add documents…**. Select all PDFs for a patient, or a small batch of patients.
-2. Check every source sticker. MRN links the forms; name and birth date must agree. Select the verification checkbox and click **Check patient group**. Then click **Add checked patients**.
-3. Select a patient and a field. Compare its suggested answer with the source. Correct the answer or use **Redraw answer area**, then click **Confirm & next**.
-4. Choose **Layouts… > Save form layout…** to reuse corrected boxes on matching forms. Load that layout for the next batch.
-5. Enter your name in **Reviewer**, then click **Approve patient**.
-6. Open **Map & export**. For Excel, click **Use fields as columns**. Check the preview, click **Confirm column mapping**, then **Export XLSX…**. The supplied CSV template exports CSV instead.
-7. Use **File > Save project as…** to keep the documents, answers and unfinished review.
+## 2. Connect your REDCap project (first launch only)
 
-PACE is the only preset. The output has 512 columns and one row per approved patient.
-The answer list covers the uploaded forms. Empty columns for other forms stay empty.
-Use **Answer tools… > Add PACE field…**, clear Search, and choose **All instruments** to browse the full field catalog.
-A saved layout contains rules. A saved project also contains source documents and answers.
-Reopened projects require fresh review and approval.
+QwikCap asks for two files. Download both from your project in REDCap.
 
-[Try one supplied patient](docs/SIH_CLINIC_WORKFLOW.md) · [Four original intake PDFs](datasets/sih-variants-synthetic/README.md) · [Find fields and understand blanks](docs/FIELD_COVERAGE.md) · [Correct and reuse a layout](docs/CUSTOM_FORMS.md)
+| File | Where to find it in REDCap | Type |
+|---|---|---|
+| **Data Import Template** | Applications › Data Import Tool › Download your Data Import Template | .csv |
+| **Codebook** | Codebook › Print page › Save as PDF | .pdf |
 
-## Read small fields
+The Data Dictionary (.csv, from Project Setup) works in place of the Codebook.
+QwikCap checks that both files come from the same project, then sets up every field and export column.
+It remembers them, so you only do this once. To switch projects, choose **File › Set up REDCap project…**.
 
-Use **＋** and **−** above the page, or double-click the area you want to read.
-Shift-double-click zooms out. Hold Command on Mac or Ctrl on Windows while scrolling to zoom at the cursor.
-Scroll normally to move down the page. Use **Fit width** to reset the view.
-Click **Larger view…** for a separate, resizable source window.
-Close that window to return to answer review or draw a correction.
-Zoom does not confirm or change an answer.
+## 3. Take the tour
 
-## Know the v1 limits
+After setup, QwikCap offers a short guided tour. Arrows point at each step in turn.
+Tick **Don't show this again** to skip it in future. You can replay it from **Help › Guided walkthrough**.
 
-Review every answer and use small batches. Some source fields remain blank or need correction.
-New-record exports use temporary row IDs. Select automatic numbering for new records in REDCap; the app does not update existing REDCap records by MRN.
-Projects and exports are not encrypted. Mac builds are not notarized, and Windows builds are unsigned.
-Read [prototype status and remaining work](docs/V1_PROTOTYPE.md) before a research pilot with real records.
+## 4. Review a patient
 
-The original clinic packet matched 2,374 of 2,555 non-ID cells in train and 2,434 of 2,555 in test, including blanks.
-Every exported cell matched the saved review. [Test results](docs/TESTING.md) explain the remaining gaps.
+1. Click **Add documents** and choose one patient's scanned PDFs, or a small batch.
+2. Check each patient's name and birth date against the sticker, then add them.
+3. Look over the **Answers** list next to the original page.
+   - **Amber rows** need a look: the answer was blank, unreadable or read from a scan.
+   - **Unhighlighted rows** matched a box on the form.
+4. Click **Confirm N matched** to confirm all the unhighlighted answers at once.
+5. For each amber row, compare it with the page, fix it if needed, and click **Confirm & next**.
+6. Enter your name in **Reviewer** and click **Approve patient**.
 
-[Developer handoff](docs/HANDOFF.md) · [Sample patients](docs/TEST_PATIENTS.md) · [Data storage](SECURITY.md) · [Licensing](docs/LICENSING.md)
+Tips:
+- Click an answer's ✓ to confirm or unconfirm it.
+- Right-click an answer to redraw where it was read from.
+- Use − / ＋ to zoom the page, or double-click it.
+
+## 5. Export
+
+Open the **Export** tab, check the preview, and click **Confirm column mapping**.
+Then click **Export CSV…** or **Export XLSX…** and import the file into REDCap.
+
+Calculated fields, such as a total score, are left blank on purpose. REDCap calculates them itself.
+
+## Good to know
+
+- **Save your work:** choose **File › Save project as…** to keep documents and answers.
+- **Correction log:** every approval is logged on this computer, so you can see how often answers needed fixing.
+  Open it from **Advanced › Review › Correction report…**. Names, MRNs and birth dates are never logged.
+- **More buttons:** **Advanced › Show advanced controls** shows the less-used tools.
+- **Practice files:** [synthetic patient forms](datasets/sih-variants-synthetic/README.md) are included for testing.
+  All patients in them are fictional.
+
+This is a prototype. Review every answer before you export. [Known limits](docs/V1_PROTOTYPE.md) ·
+[Test results](docs/TESTING.md) · [Developer notes](docs/HANDOFF.md) · [Data storage](SECURITY.md)
 
 This repository is private and proprietary. No open-source license has been granted.

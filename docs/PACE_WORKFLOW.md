@@ -8,7 +8,7 @@ QwikCap includes an optional catalog derived from the supplied 2026-11-17 PACE c
 2. Choose **Add documents > Combine PDFs for one patient**. Select that patient's original PDFs, review their order, enter the study record ID, and confirm the group. The reader compares each source's printed record ID and demographics. Unknown instruments, identity conflicts, repeated complete instruments, or conflicting source values block the merge.
 3. Review the suggested fields beside the original pages. Only observed questions require review; the schema still retains all 512 destination columns. Correct any extraction error and choose **Confirm & next** for every field. Enter a reviewer and approve the patient row. The confirmed patient ID identifies its bundle in the queue.
 4. Repeat for other patients. This reader supports variable page counts and instrument combinations without reusing absolute-page masks.
-5. Open **Map & export**. **Use fields as columns** creates the exact 512-column XLSX. Alternatively, choose the blank CSV or XLSX destination first. Review the populated preview and assignments, confirm the mapping, then export the approved rows.
+5. Open **Export**. **Use fields as columns** creates the exact 512-column XLSX. Alternatively, choose the blank CSV or XLSX destination first. Review the populated preview and assignments, confirm the mapping, then export the approved rows.
 
 This reader requires supported native-text printed rows and controls. It does not establish scan-only checkbox or handwriting recognition. The actual synthetic [train](testing/actual-pace-dataset-2026-11-18.md) and [held-out](testing/heldout-pace-2026-11-18.md) runs use this workflow. The held-out raw reader omitted one word; the reviewed export required one manual correction.
 
@@ -19,7 +19,7 @@ This reader requires supported native-text printed rows and controls. It does no
 3. The source viewer shows an operator cover followed by the original form pages. The cover clearly identifies the study ID as operator-entered. The original PDFs and checksums remain in the saved project. The cover is not an original clinical document.
 4. Name the extraction type. The bundle includes the explicit study ID field on its cover. Use **Study fields** to search names or labels, filter by instrument, and add or assign only the fields relevant to the bundle. Draw each answer mask or enter its page coordinates.
 5. Apply the type. Review each suggested value against the source, correct it where necessary, confirm every selected field, and approve the patient record with a reviewer name.
-6. In **Map & export**, map the selected fields to their exact destination names. The explicit action to leave remaining columns blank resolves only unassigned destinations. Review and confirm the full mapping before export.
+6. In **Export**, map the selected fields to their exact destination names. The explicit action to leave remaining columns blank resolves only unassigned destinations. Review and confirm the full mapping before export.
 
 One reviewed patient bundle produces one wide patient row. An applied bundle extraction type can be reused for later patients with the same page count, page shapes, source order and layout. Matching page dimensions do not establish matching clinical content. Keep different layouts in separate projects and verify every mask.
 

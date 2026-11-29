@@ -145,6 +145,22 @@ class PaceAutoUiTests(unittest.TestCase):
         app.choice.configure.assert_called_once_with(values=["", "Yes (1)", "No (0)"], state="readonly")
         self.assertEqual(app.value_var.get(), "Yes (1)")
 
+    def test_clicking_the_check_cell_toggles_only_the_selected_answer(self):
+        app = DesktopApp.__new__(DesktopApp)
+        app.busy, app.selected_field = False, "headaches_yn"
+        app.field_tree, app.confirm_var, app.confirm_field = Mock(), Value(False), Mock()
+        app.field_tree.identify_row.return_value = "headaches_yn"
+        app.field_tree.identify_column.return_value = "#2"
+        app._answer_clicked(Mock(x=10, y=10))
+        app.confirm_field.assert_not_called()
+        app.field_tree.identify_column.return_value = "#4"
+        app._answer_clicked(Mock(x=10, y=10))
+        self.assertTrue(app.confirm_var.get())
+        app.confirm_field.assert_called_once()
+        app.field_tree.identify_row.return_value = "other_field"
+        app._answer_clicked(Mock(x=10, y=10))
+        app.confirm_field.assert_called_once()
+
     def test_new_project_restores_automatic_pace_defaults(self):
         app = DesktopApp.__new__(DesktopApp)
         app.session = Mock()

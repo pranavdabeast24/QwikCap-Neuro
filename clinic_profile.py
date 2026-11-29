@@ -102,6 +102,14 @@ def _read_words(words):
                                for row in sorted(rows)))
 
 
+def _dob_box(line):
+    """Box of a sticker's "DOB …" words only. OCR can join a sticker row with a letterhead on the
+    same printed row, so measure from the DOB label rather than from the whole line."""
+    words = line.get("words", [])
+    start = next((index for index, word in enumerate(words) if re.match(r"DOB\b", word["text"], re.I)), 0)
+    return _box(words[start:])
+
+
 def _find(page, pattern, region=None):
     for line in page.get("lines", []):
         if re.search(pattern, normalized(line["text"]), re.I):
@@ -153,6 +161,19 @@ def _visible_options(page, region, options):
     return bool(options) and found == {str(code) for code in options}
 
 
+def _rows_from_questions(page, anchors):
+    """Row markers for a numbered table, placed at each question's printed text (in order)."""
+    rows = []
+    for index, anchor in enumerate(anchors, 1):
+        found = [line for line in page.get("lines", []) if anchor in _key(line["text"]) and line.get("words")]
+        if len(found) != 1:
+            return None
+        box = _box(found[0]["words"])
+        rows.append({"text": str(index), "x": .05, "y": box["y"], "width": .01, "height": box["height"]})
+    centers = [row["y"] + row["height"] / 2 for row in rows]
+    return rows if centers == sorted(centers) and len(set(round(c, 3) for c in centers)) == len(rows) else None
+
+
 def _recognize(page):
     text = _text(page)
     codes = {code for code in FORM_INSTRUMENTS if re.search(r"\b" + re.escape(code) + r"\b", text)}
@@ -187,7 +208,7 @@ def _identity(page, registration=False):
         dob_line = _find(page, r"\bDOB\s+\d{1,2}/\d{1,2}/\d{4}")
         candidates = []
         if dob_line:
-            anchor = _box(dob_line["words"])
+            anchor = _dob_box(dob_line)
             for line in page.get("lines", []):
                 literal = re.split(r"\s+Accession\s*#", normalized(line["text"]), flags=re.I)[0]
                 name = re.fullmatch(r"(?:Patient\s+)?([^,]+),\s*([^,]+)", literal)
@@ -447,7 +468,9 @@ class _Reader:
             if matches:
                 word = matches[0]
                 columns.append((base + suffix, word["x"] + word["width"] / 2))
-        answers = [word for word in _words(page) if _ANSWER_FONT.search(word.get("font", ""))
+        scanned = page.get("method") in {"tesseract", "apple-vision"}
+        # On a scan there is no font to tell handwriting apart; in this answer row only answers are digits.
+        answers = [word for word in _words(page) if (scanned or _ANSWER_FONT.search(word.get("font", "")))
                    and header_y + .015 < word["y"] < header_y + .08 and re.fullmatch(r"\d+", word["text"])]
         for name, x in columns:
             candidates = [word for word in answers if abs(word["x"] + word["width"] / 2 - x) < .07]
@@ -577,6 +600,10 @@ class _Reader:
         question_anchors = ("painsevere", "limityourabilitytodousualdailyactivities", "wishyoucouldliedown",
                             "felttootired", "feduporirritated", "limityourabilitytoconcentrate")
         row_words = [word for word in _words(page) if word["text"] in {str(i) for i in range(1, 7)} and word["x"] < .1]
+        if (len(row_words) != 6 or {word["text"] for word in row_words} != {str(i) for i in range(1, 7)}) \
+                and page.get("method") in {"tesseract", "apple-vision"}:
+            # OCR often drops the lone row numbers; locate each row by its printed question instead.
+            row_words = _rows_from_questions(page, question_anchors) or row_words
         if len(row_words) != 6 or {word["text"] for word in row_words} != {str(i) for i in range(1, 7)}:
             self.context["blockingIssues"].append("HIT-6 must contain all six uniquely numbered question rows.")
             return
