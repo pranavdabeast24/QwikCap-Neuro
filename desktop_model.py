@@ -29,11 +29,12 @@ from extraction_profiles import (is_profile, is_patient_profile, is_clinic_profi
                                  applicable_fields, source_blocking_issues, bundle_identity_issues, is_auto_profile)
 import pace_auto
 import review_log
+import redcap_setup
 from pace_profile import PROFILE as PACE_PROFILE
 from clinic_profile import PROFILE as CLINIC_PROFILE
 from form_types import (new_draft, validate_draft, compile_draft, parse_form_type,
                         page_geometry, compatibility_issues, RULE_KEYS)
-from field_catalog import CatalogError, catalog_for_columns, extraction_rule, REPEATING_EXPORT_WARNING
+from field_catalog import CatalogError, catalog_for_columns, load_catalog, extraction_rule, REPEATING_EXPORT_WARNING
 from limits import MAX_SCHEMA_BYTES, MAX_PAGES, MAX_BUNDLE_DOCUMENTS
 
 
@@ -127,6 +128,7 @@ class DesktopSession:
         self._pace_groups = []
         # Set by the desktop app at launch; None keeps approvals out of any correction log.
         self.review_log_path = None
+        self.redcap_setup = None
 
     @property
     def phase(self):
@@ -401,6 +403,38 @@ class DesktopSession:
         if fresh:
             self.dirty = False
         return self.snapshot()
+
+    def setup_redcap_project(self, template_path, dictionary_path):
+        """Configure review and export from the study's REDCap Data Import Template and Data Dictionary."""
+        if self.workspace.records or self._pace_groups:
+            raise InputError("Save this project and start a new one before changing the REDCap setup.")
+        try:
+            columns = redcap_setup.template_columns(template_path)
+            fields, forms, skipped = redcap_setup.read_dictionary(dictionary_path)
+            pace_columns = load_catalog(ROOT / "study_profiles" / "pace.json")["columns"]
+            setup = redcap_setup.plan(columns, fields, forms, skipped, pace_columns)
+        except OSError as exc:
+            raise InputError(f"A REDCap file could not be read: {exc}") from exc
+        except redcap_setup.SetupError as exc:
+            raise InputError(str(exc)) from exc
+        fresh = not self.workspace.schema and not self.dirty
+        if setup["reader"] == "pace":
+            # The bundled PACE reader knows these exact forms; the study's own template is the export target.
+            self.use_pace_auto_profile()
+        else:
+            self.cancel_pace_import()
+            self.set_schema(setup["schema"])
+            self.import_template(template_path)
+            names = {field["name"] for field in self.workspace.schema}
+            self.set_mapping({column: column for column in columns if column in names}, False)
+            if setup["bookkeeping"] or setup["missing"]:
+                self.leave_remaining_columns_blank(self.workspace.template["revision"])
+        if fresh:
+            self.dirty = False
+        summary = {key: setup[key] for key in ("reader", "columns", "forms", "warnings", "bookkeeping", "missing")}
+        summary.update(fields=len(setup["schema"]), templateName=Path(template_path).name, dictionaryName=Path(dictionary_path).name)
+        self.redcap_setup = summary
+        return summary
 
     def cancel_pace_import(self):
         if self._pace_pending is not None:

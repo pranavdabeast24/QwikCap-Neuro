@@ -23,6 +23,8 @@ from PIL import Image, ImageTk
 from branding import COPYRIGHT_NOTICE, PRODUCT_NAME
 from desktop_model import DesktopSession, InputError, Cancelled
 import review_log
+import redcap_setup
+import walkthrough
 from extraction_profiles import is_patient_profile
 from server import ROOT, validate_values, strict_json_loads
 from form_types import normalized_drag, percentage_region, validate_region
@@ -34,6 +36,7 @@ from preview_viewport import PreviewViewport
 BG, SURFACE, BORDER, HOVER = "#f5f6f8", "#ffffff", "#e3e6eb", "#eef1f5"
 TEXT, MUTED = "#1d2633", "#6b7585"
 ACCENT, ACCENT_DARK, ACCENT_SOFT = "#2f6fed", "#2459c7", "#e6eefe"
+OUTLINE, OUTLINE_MUTED = "#7fa3ee", "#d3def6"  # thin blue edge so every button's boundary is visible
 ERROR, WARN_SOFT, ERROR_SOFT, OK = "#b42318", "#fff4dd", "#fdeceb", "#2e7d4f"
 ANSWER_FILTERS = ("All answers", "Needs a look", "Not yet confirmed")
 # OCR can misread handwritten words into confident-looking answers, so answers read as text from a
@@ -122,6 +125,9 @@ class DesktopApp:
         self.destination_query = tk.StringVar()
         self.destination_filter = tk.StringVar(value="All columns")
         self.preview_range = tk.StringVar(value="No destination columns")
+        # Set by main() at launch; None keeps tests and verification runs away from saved REDCap files.
+        self.settings_dir = None
+        self.redcap_dialog = None
         self._setup_style()
         self._build()
         self._build_menu()
@@ -167,10 +173,10 @@ class DesktopApp:
         style.configure("Small.TLabel", foreground=MUTED, font=(font, 11))
         style.configure("Error.TLabel", foreground=ERROR, font=(font, 11))
         style.configure("Summary.TLabel", foreground=TEXT, font=(font, 11, "bold"))
-        style.configure("TButton", background=SURFACE, foreground=TEXT, bordercolor=BORDER, lightcolor=SURFACE, darkcolor=SURFACE,
-                        padding=(12, 6), relief="flat", focusthickness=0, anchor="center")
+        style.configure("TButton", background=SURFACE, foreground=TEXT, bordercolor=OUTLINE, lightcolor=SURFACE, darkcolor=SURFACE,
+                        padding=(12, 6), relief="flat", borderwidth=1, focusthickness=0, anchor="center")
         style.map("TButton", background=[("disabled", BG), ("pressed", "#e9ecf0"), ("active", HOVER)],
-                  foreground=[("disabled", "#a3abb7")], bordercolor=[("focus", ACCENT)],
+                  foreground=[("disabled", "#a3abb7")], bordercolor=[("disabled", OUTLINE_MUTED), ("focus", ACCENT), ("active", ACCENT)],
                   lightcolor=[("pressed", "#e9ecf0"), ("active", HOVER)], darkcolor=[("pressed", "#e9ecf0"), ("active", HOVER)])
         style.configure("Compact.TButton", padding=(9, 4))
         style.configure("Accent.TButton", background=ACCENT, foreground="white", bordercolor=ACCENT, lightcolor=ACCENT, darkcolor=ACCENT,
@@ -178,10 +184,10 @@ class DesktopApp:
         style.map("Accent.TButton", background=[("disabled", "#b8cbf6"), ("pressed", ACCENT_DARK), ("active", ACCENT_DARK)],
                   foreground=[("disabled", "white")], bordercolor=[("disabled", "#b8cbf6"), ("active", ACCENT_DARK)],
                   lightcolor=[("disabled", "#b8cbf6"), ("active", ACCENT_DARK)], darkcolor=[("disabled", "#b8cbf6"), ("active", ACCENT_DARK)])
-        style.configure("Icon.TButton", background=BG, bordercolor=BG, lightcolor=BG, darkcolor=BG, padding=(7, 2), font=(font, 14))
-        style.map("Icon.TButton", background=[("pressed", "#e3e7ec"), ("active", HOVER)], bordercolor=[("active", HOVER)],
+        style.configure("Icon.TButton", background=SURFACE, bordercolor=OUTLINE, lightcolor=SURFACE, darkcolor=SURFACE, padding=(7, 2), font=(font, 14))
+        style.map("Icon.TButton", background=[("pressed", "#e3e7ec"), ("active", HOVER)], bordercolor=[("disabled", OUTLINE_MUTED), ("active", ACCENT)],
                   lightcolor=[("active", HOVER)], darkcolor=[("active", HOVER)], foreground=[("disabled", "#a3abb7")])
-        style.configure("TMenubutton", background=SURFACE, bordercolor=BORDER, lightcolor=SURFACE, darkcolor=SURFACE, padding=(10, 5), arrowcolor=MUTED)
+        style.configure("TMenubutton", background=SURFACE, bordercolor=OUTLINE, lightcolor=SURFACE, darkcolor=SURFACE, padding=(10, 5), arrowcolor=MUTED)
         style.map("TMenubutton", background=[("active", HOVER)])
         for name in ("TEntry", "TCombobox", "TSpinbox"):
             style.configure(name, fieldbackground=SURFACE, background=SURFACE, bordercolor=BORDER, lightcolor=SURFACE, darkcolor=SURFACE,
@@ -215,6 +221,7 @@ class DesktopApp:
             style.configure(f"{orient}.TScrollbar", troughcolor=BG, background="#cdd3dc", bordercolor=BG, lightcolor="#cdd3dc",
                             darkcolor="#cdd3dc", gripcount=0, arrowsize=9, width=9)
             style.map(f"{orient}.TScrollbar", background=[("active", "#aeb6c2")])
+        walkthrough.style(style, font, (SURFACE, TEXT, MUTED, ACCENT))
 
     @staticmethod
     def _tree(parent, columns, headings, widths, height=8):
@@ -313,6 +320,7 @@ class DesktopApp:
         panes = ttk.Panedwindow(parent, orient="horizontal")
         panes.pack(fill="both", expand=True)
         left, center, right = (ttk.Frame(panes, padding=(4, 4)) for _ in range(3))
+        self.review_left, self.review_center, self.review_right = left, center, right
         panes.add(left, weight=0)
         panes.add(center, weight=1)
         panes.add(right, weight=0)
@@ -356,16 +364,16 @@ class DesktopApp:
         # Right inset matches the page scrollbar so the toolbar ends where the page does.
         tools.grid(row=2, column=0, sticky="ew", pady=(0, 7), padx=(0, 10))
         tools.columnconfigure(2, weight=1)
-        ttk.Button(tools, text="‹", width=2, style="Icon.TButton", command=lambda: self.change_page(-1)).grid(row=0, column=0)
+        ttk.Button(tools, text="‹", width=2, style="Icon.TButton", command=lambda: self.change_page(-1)).grid(row=0, column=0, padx=(0, 4))
         ttk.Button(tools, text="›", width=2, style="Icon.TButton", command=lambda: self.change_page(1)).grid(row=0, column=1)
         ttk.Label(tools, textvariable=self.page_label, style="Small.TLabel").grid(row=0, column=2, sticky="w", padx=6)
         view_tools = ttk.Frame(tools)
         view_tools.grid(row=0, column=3, sticky="e")
         self.zoom_out_button = ttk.Button(view_tools, text="−", width=2, style="Icon.TButton", command=lambda: self.change_zoom(.8))
-        self.zoom_out_button.grid(row=0, column=0)
+        self.zoom_out_button.grid(row=0, column=0, padx=(0, 4))
         self.zoom_in_button = ttk.Button(view_tools, text="＋", width=2, style="Icon.TButton", command=lambda: self.change_zoom(1.25))
-        self.zoom_in_button.grid(row=0, column=1)
-        ttk.Button(view_tools, text="Fit", style="Icon.TButton", command=self.fit_page).grid(row=0, column=2)
+        self.zoom_in_button.grid(row=0, column=1, padx=(0, 4))
+        ttk.Button(view_tools, text="Fit", style="Icon.TButton", command=self.fit_page).grid(row=0, column=2, padx=(0, 4))
         self.larger_view_button = ttk.Button(view_tools, text="⤢", width=2, style="Icon.TButton", command=self.enlarge_source)
         self.larger_view_button.grid(row=0, column=3)
         self.preview_frame = ttk.Frame(center)
@@ -1248,6 +1256,8 @@ class DesktopApp:
         ]:
             add(file_menu, label, command, key, "⇧" + key[-1] if key and key.startswith("Shift-") else None)
         file_menu.add_separator()
+        file_menu.add_command(label="Set up REDCap project…", command=lambda: self.show_redcap_setup())
+        file_menu.add_separator()
         file_menu.add_command(label="Close", command=self.request_close)
         menu.add_cascade(label="File", menu=file_menu)
         advanced_menu = tk.Menu(menu, tearoff=False)
@@ -1341,6 +1351,8 @@ class DesktopApp:
         advanced_menu.add_cascade(label="Spreadsheet", menu=spreadsheet_menu)
         menu.add_cascade(label="Advanced", menu=advanced_menu)
         help_menu = tk.Menu(menu, tearoff=False)
+        help_menu.add_command(label="Guided walkthrough", command=self.start_tour)
+        help_menu.add_separator()
         sample_menu = tk.Menu(help_menu, tearoff=False)
         add(sample_menu, "Friendly example", lambda: self.load_template_sample("friendly"))
         add(sample_menu, "Raw example", lambda: self.load_template_sample("raw"))
@@ -3066,10 +3078,216 @@ class DesktopApp:
             self._guard_unsaved(lambda: self._submit("Opening and reprocessing project", lambda: self.session.open_project(path), lambda _: self.status.set("Project opened. All confirmations and approvals require fresh review.")))
 
     def new_project(self):
-        def reset_pace():
+        settings = getattr(self, "settings_dir", None)
+        saved = redcap_setup.saved(settings) if settings else None
+        def reset_project():
             self.session.reset()
+            if saved:
+                try:
+                    return self.session.setup_redcap_project(saved[0], saved[1])
+                except InputError:
+                    pass
             return self.session.use_pace_auto_profile()
-        self._guard_unsaved(lambda: self._submit("Starting new PACE project", reset_pace))
+        self._guard_unsaved(lambda: self._submit("Starting new project", reset_project))
+
+    def start_first_run(self):
+        """On launch: reuse the saved REDCap files, or ask for them the first time."""
+        saved = redcap_setup.saved(self.settings_dir) if self.settings_dir else None
+        if not saved:
+            self.show_redcap_setup(first_run=True)
+            return
+        template, dictionary, info = saved
+        def apply():
+            try:
+                return self.session.setup_redcap_project(template, dictionary)
+            except InputError as exc:
+                return {"error": str(exc)}
+        def done(result):
+            if result.get("error"):
+                self.show_redcap_setup(first_run=True, error="Your saved REDCap files could not be used: " + result["error"])
+            else:
+                self.status.set(f"REDCap project: {info.get('templateName', 'import template')} · {result['columns']} columns.")
+                self.root.after(150, self.show_welcome)
+        self._submit("Loading your REDCap project", apply, done)
+
+    def show_welcome(self, force=False):
+        """Offer the guided walkthrough on launch, unless the user ticked "Don't show this again"."""
+        if not force and not walkthrough.show_welcome(getattr(self, "settings_dir", None)):
+            return
+        if getattr(self, "welcome_dialog", None) is not None and self.welcome_dialog.winfo_exists():
+            return
+        dialog = self.welcome_dialog = tk.Toplevel(self.root)
+        dialog.title(f"Welcome to {PRODUCT_NAME}")
+        dialog.configure(background=BG)
+        dialog.transient(self.root)
+        dialog.resizable(False, False)
+        body = ttk.Frame(dialog, padding=(26, 22, 26, 18))
+        body.pack(fill="both", expand=True)
+        ttk.Label(body, text=f"Welcome to {PRODUCT_NAME}", style="Title.TLabel").pack(anchor="w")
+        ttk.Label(body, text="QwikCap reads your scanned forms and fills in the REDCap answers for you. You check the highlighted "
+                             "ones, approve each patient, and export a file ready for REDCap's Data Import Tool.\n\n"
+                             "Would you like a quick tour? It points at each step in turn and takes about a minute.",
+                  wraplength=440, justify="left").pack(anchor="w", pady=(8, 14))
+        hide = tk.BooleanVar(value=False)
+        ttk.Checkbutton(body, text="Don't show this again", variable=hide).pack(anchor="w")
+        buttons = ttk.Frame(body)
+        buttons.pack(fill="x", pady=(16, 0))
+        def close(tour):
+            if getattr(self, "settings_dir", None):
+                walkthrough.set_hide_welcome(self.settings_dir, hide.get())
+            self.welcome_dialog = None
+            dialog.destroy()
+            if tour:
+                self.root.after(100, self.start_tour)
+        ttk.Button(buttons, text="Not now", command=lambda: close(False)).pack(side="left")
+        ttk.Button(buttons, text="Take the guided tour", style="Accent.TButton", command=lambda: close(True)).pack(side="right")
+        dialog.protocol("WM_DELETE_WINDOW", lambda: close(False))
+        dialog.bind("<Escape>", lambda _event: close(False))
+        dialog.update_idletasks()
+        x = self.root.winfo_rootx() + max(0, (self.root.winfo_width() - dialog.winfo_reqwidth()) // 2)
+        y = self.root.winfo_rooty() + max(0, (self.root.winfo_height() - dialog.winfo_reqheight()) // 3)
+        dialog.geometry(f"+{x}+{y}")
+        self.welcome_parts = (hide, close)
+
+    def start_tour(self):
+        if getattr(self, "tour", None) is not None and self.tour.bubble is not None:
+            return
+        self.tour = walkthrough.Tour(self, on_finish=lambda: setattr(self, "tour", None)).start()
+
+    def show_redcap_setup(self, first_run=False, error=""):
+        """Ask for the study's REDCap Data Import Template and Data Dictionary, then configure the project from them."""
+        if self.redcap_dialog is not None and self.redcap_dialog.winfo_exists():
+            self.redcap_dialog.lift()
+            return
+        if self.session.snapshot().get("records"):
+            messagebox.showinfo("Set up REDCap project", "Save this project and choose File > New project before changing the REDCap setup.", parent=self.root)
+            return
+        dialog = self.redcap_dialog = tk.Toplevel(self.root)
+        dialog.title("Set up your REDCap project")
+        dialog.configure(background=BG)
+        dialog.transient(self.root)
+        dialog.resizable(False, False)
+        body = ttk.Frame(dialog, padding=(26, 22, 26, 20))
+        body.pack(fill="both", expand=True)
+        body.columnconfigure(0, weight=1)
+        chosen = {"template": tk.StringVar(), "dictionary": tk.StringVar()}
+        shown = {"template": tk.StringVar(), "dictionary": tk.StringVar()}
+        message = tk.StringVar(value=error)
+
+        def close():
+            self.redcap_dialog = None
+            dialog.grab_release()
+            dialog.destroy()
+            if first_run:
+                self.root.after(150, self.show_welcome)
+
+        def ask():
+            for child in body.winfo_children():
+                child.destroy()
+            ttk.Label(body, text="Set up your REDCap project", style="Title.TLabel").grid(row=0, column=0, columnspan=2, sticky="w")
+            ttk.Label(body, text="QwikCap fills your project's REDCap import file. Download these two files from your project in REDCap, "
+                                 "then choose them here. You only do this once.", style="Small.TLabel", wraplength=520,
+                      justify="left").grid(row=1, column=0, columnspan=2, sticky="w", pady=(6, 18))
+            steps = (("template", "1   Data Import Template", "In REDCap: Applications › Data Import Tool › Download your Data Import Template (.csv)",
+                      [("REDCap import template", "*.csv *.xlsx")], redcap_setup.check_template_type),
+                     ("dictionary", "2   Codebook", "In REDCap: Codebook › Print page › Save as PDF (.pdf). "
+                      "The Data Dictionary (.csv) from Project Setup also works.",
+                      [("REDCap codebook or data dictionary", "*.pdf *.csv")], redcap_setup.check_specification_type))
+            for index, (key, title, where, types, check) in enumerate(steps):
+                row = 2 + index * 3
+                ttk.Label(body, text=title, style="Heading.TLabel").grid(row=row, column=0, sticky="w")
+                ttk.Label(body, text=where, style="Small.TLabel", wraplength=400,
+                          justify="left").grid(row=row + 1, column=0, sticky="w")
+                ttk.Label(body, textvariable=shown[key], style="Summary.TLabel").grid(row=row + 2, column=0, sticky="w", pady=(2, 14))
+                def choose(key=key, title=title, types=types, check=check):
+                    path = filedialog.askopenfilename(parent=dialog, title="Choose the " + title.split("   ")[1], filetypes=types)
+                    if not path:
+                        return
+                    try:
+                        check(path)
+                    except redcap_setup.SetupError as exc:
+                        message.set(str(exc))
+                        return
+                    chosen[key].set(path)
+                    message.set("")
+                    refresh()
+                ttk.Button(body, text="Choose…", command=choose).grid(row=row, column=1, rowspan=2, sticky="e", padx=(16, 0))
+            ttk.Label(body, textvariable=message, style="Error.TLabel", wraplength=520, justify="left").grid(row=8, column=0, columnspan=2, sticky="w")
+            buttons = ttk.Frame(body)
+            buttons.grid(row=9, column=0, columnspan=2, sticky="ew", pady=(14, 0))
+            buttons.columnconfigure(0, weight=1)
+            if first_run:
+                ttk.Button(buttons, text="Use the built-in PACE setup", command=close).grid(row=0, column=0, sticky="w")
+            else:
+                ttk.Button(buttons, text="Cancel", command=close).grid(row=0, column=0, sticky="w")
+            setup_button = ttk.Button(buttons, text="Set up project", style="Accent.TButton", command=configure)
+            setup_button.grid(row=0, column=1, sticky="e")
+            def refresh():
+                for key, var in chosen.items():
+                    shown[key].set("✓  " + Path(var.get()).name if var.get() else "No file chosen")
+                ready = all(var.get() and Path(var.get()).is_file() for var in chosen.values())
+                setup_button.state(["!disabled"] if ready else ["disabled"])
+            dialog.redcap_refresh = refresh
+            refresh()
+
+        def configure():
+            template, dictionary = chosen["template"].get(), chosen["dictionary"].get()
+            def apply():
+                try:
+                    return self.session.setup_redcap_project(template, dictionary)
+                except InputError as exc:
+                    return {"error": str(exc)}
+            def done(result):
+                if not dialog.winfo_exists():
+                    return
+                if result.get("error"):
+                    message.set(result["error"])
+                    return
+                if self.settings_dir:
+                    try:
+                        redcap_setup.save(template, dictionary, self.settings_dir)
+                    except OSError as exc:
+                        result["warnings"] = result["warnings"] + [f"The files could not be saved for next time: {exc}"]
+                summary(result)
+                self.status.set(f"REDCap project ready: {result['columns']} columns from {result['templateName']}.")
+            self._submit("Setting up your REDCap project", apply, done)
+
+        def summary(result):
+            for child in body.winfo_children():
+                child.destroy()
+            ttk.Label(body, text="Your project is ready", style="Title.TLabel").grid(row=0, column=0, sticky="w")
+            forms = result["forms"]
+            ttk.Label(body, text=f"{result['columns']} import columns · {len(forms)} form{'s' if len(forms) != 1 else ''} · {result['fields']} answers to review per patient",
+                      style="Summary.TLabel").grid(row=1, column=0, sticky="w", pady=(6, 10))
+            reader = ("These are the PACE forms. QwikCap reads them automatically, including tick boxes and circled answers."
+                      if result["reader"] == "pace" else
+                      "QwikCap looks for each question's label on your scanned forms. Answers it cannot find are highlighted "
+                      "so you can type them or draw where they are.")
+            ttk.Label(body, text=reader, wraplength=520, justify="left").grid(row=2, column=0, sticky="w", pady=(0, 10))
+            frame, tree = self._tree(body, ("form", "columns"), ("FORM", "COLUMNS"), (400, 100), height=min(9, max(3, len(forms))))
+            tree.column("columns", anchor="e", stretch=False)
+            for form in forms:
+                tree.insert("", "end", values=(redcap_setup.form_title(form["name"]), form["columns"]))
+            frame.grid(row=3, column=0, sticky="ew")
+            notes = list(result["warnings"])
+            if result["bookkeeping"]:
+                notes.insert(0, f"{len(result['bookkeeping'])} REDCap bookkeeping columns (repeat instrument, form status…) are left blank for REDCap to fill.")
+            if notes:
+                ttk.Label(body, text="\n".join("• " + note for note in notes), style="Small.TLabel", wraplength=520,
+                          justify="left").grid(row=4, column=0, sticky="w", pady=(10, 0))
+            ttk.Button(body, text="Start reviewing", style="Accent.TButton", command=close).grid(row=5, column=0, sticky="e", pady=(16, 0))
+
+        dialog.protocol("WM_DELETE_WINDOW", close)
+        ask()
+        dialog.update_idletasks()
+        x = self.root.winfo_rootx() + max(0, (self.root.winfo_width() - dialog.winfo_reqwidth()) // 2)
+        y = self.root.winfo_rooty() + max(0, (self.root.winfo_height() - dialog.winfo_reqheight()) // 3)
+        dialog.geometry(f"+{x}+{y}")
+        try:
+            dialog.grab_set()
+        except tk.TclError:
+            pass
+        self.redcap_dialog_parts = (chosen, message, configure)
 
     def cancel_processing(self):
         if self.busy:
@@ -3182,6 +3400,8 @@ def main(argv=None):
     app = DesktopApp(root)
     # Only the real app logs approvals; tests and verification runs never touch the lab log.
     app.session.review_log_path = review_log.log_path()
+    app.settings_dir = redcap_setup.settings_dir()
+    root.after(300, app.start_first_run)
     root.mainloop()
     return 0
 

@@ -55,15 +55,25 @@ class AttentionReasonTests(unittest.TestCase):
 class ScanAndFixFlowInFreshProcess(unittest.TestCase):
     """macOS Tk can block update() in a second interpreter, so the real-window flow runs in its own process."""
 
-    def test_flow(self):
+    def child(self, name):
         if os.environ.get("QWIKCAP_FLOW_CHILD"):
             self.skipTest("running inside the child process")
-        result = subprocess.run([sys.executable, "-m", "unittest", "-q", "test_scan_and_fix_review.ScanAndFixFlowTests"],
+        # One window per process: a second Tk app in the same process can block.
+        result = subprocess.run([sys.executable, "-m", "unittest", "-q", f"test_scan_and_fix_review.ScanAndFixFlowTests.{name}"],
                                 cwd=Path(__file__).parent, env={**os.environ, "QWIKCAP_FLOW_CHILD": "1"},
                                 capture_output=True, text=True, timeout=240)
         self.assertEqual(result.returncode, 0, result.stderr[-3000:])
         if "skipped" in (result.stderr.strip().splitlines() or [""])[-1]:
             self.skipTest("Tk display unavailable in the child process")
+
+    def test_flow(self):
+        self.child("test_bulk_confirm_leaves_only_highlighted_answers_then_exports_xlsx")
+
+    def test_first_run_setup(self):
+        self.child("test_first_run_asks_for_redcap_files_and_remembers_them")
+
+    def test_guided_walkthrough(self):
+        self.child("test_welcome_offers_a_pointed_tour_and_remembers_dont_show_again")
 
 
 @unittest.skipUnless(os.environ.get("QWIKCAP_FLOW_CHILD") and all(path.exists() for path in PATIENT), "runs in a fresh child process")
@@ -161,6 +171,88 @@ class ScanAndFixFlowTests(unittest.TestCase):
         exported = dict(zip(rows[0], rows[1]))
         self.assertEqual(exported["mrn"], "02521199")
         self.assertEqual(exported["patient_first"], "Kwame")
+
+    def test_first_run_asks_for_redcap_files_and_remembers_them(self):
+        import redcap_setup
+        from redcap_fixtures import pace_dictionary_csv
+        app = self.app
+        with tempfile.TemporaryDirectory() as folder:
+            app.settings_dir = Path(folder) / "settings"
+            dictionary = Path(folder) / "PACE_DataDictionary.csv"
+            dictionary.write_text(pace_dictionary_csv())
+            template = ROOT / "spreadsheets" / "pace-import-template.csv"
+            app.start_first_run()
+            self.root.update()
+            dialog = app.redcap_dialog
+            self.assertIsNotNone(dialog, "first launch asks for the REDCap files")
+            def buttons():
+                found = []
+                stack = [dialog]
+                while stack:
+                    widget = stack.pop()
+                    stack.extend(widget.winfo_children())
+                    if isinstance(widget, tk.ttk.Button):
+                        found.append(widget)
+                return {str(widget.cget("text")): widget for widget in found}, [w for w in found if w.cget("text") == "Choose…"]
+            named, choosers = buttons()
+            self.assertIn("disabled", named["Set up project"].state())
+            choosers.sort(key=lambda widget: widget.winfo_rooty())
+            for widget, path in zip(choosers, (template, dictionary)):
+                with patch("desktop.filedialog.askopenfilename", return_value=str(path)):
+                    widget.invoke()
+            named["Set up project"].invoke()
+            self.wait()
+            texts = []
+            stack = [dialog]
+            while stack:
+                widget = stack.pop()
+                stack.extend(widget.winfo_children())
+                if isinstance(widget, tk.ttk.Label):
+                    texts.append(str(widget.cget("text")))
+            self.assertIn("Your project is ready", texts)
+            self.assertEqual(app.snapshot["profile"], "pace-auto-v1")
+            self.assertIsNotNone(redcap_setup.saved(app.settings_dir))
+            buttons()[0]["Start reviewing"].invoke()
+            self.assertIsNone(app.redcap_dialog)
+            # The next launch reuses the saved files without asking.
+            app.start_first_run()
+            self.wait()
+            self.assertIsNone(app.redcap_dialog)
+            self.assertIn("REDCap project", app.status.get())
+        self.assertEqual(self.dialogs, [])
+
+    def test_welcome_offers_a_pointed_tour_and_remembers_dont_show_again(self):
+        import walkthrough
+        app = self.app
+        # The callouts point at on-screen controls, so this test needs the window shown.
+        self.root.deiconify()
+        self.root.geometry("1320x850+40+40")
+        self.root.update()
+        with tempfile.TemporaryDirectory() as folder:
+            app.settings_dir = Path(folder) / "settings"
+            app.show_welcome()
+            self.root.update()
+            hide, close = app.welcome_parts
+            hide.set(True)
+            close(True)
+            self.root.after(150)
+            for _ in range(20):
+                self.root.update()
+                time.sleep(.02)
+            tour = app.tour
+            self.assertIsNotNone(tour)
+            for index in range(len(tour.items)):
+                tour.show(index)
+                self.root.update()
+                self.assertIsNotNone(tour.side, f"step {index + 1} points at a control")
+                bubble = tour.bubble
+                self.assertGreaterEqual(bubble.winfo_rootx(), self.root.winfo_rootx() - 1)
+                self.assertLessEqual(bubble.winfo_rootx() + bubble.winfo_width(), self.root.winfo_rootx() + self.root.winfo_width() + 1)
+            tour.finish()
+            self.assertIsNone(app.tour)
+            self.assertFalse(walkthrough.show_welcome(app.settings_dir))
+            app.show_welcome()
+            self.assertIsNone(getattr(app, "welcome_dialog", None))
 
 
 if __name__ == "__main__":
