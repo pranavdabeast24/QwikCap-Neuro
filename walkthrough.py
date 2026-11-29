@@ -88,9 +88,10 @@ class Tour:
         self.items = steps(app)
         self.index = 0
         self.bubble = self.ring = None
+        self._placing = False
         self.previous_tab = app.notebook.index("current")
         # Follow the window if it moves or resizes; the handler does nothing once the tour ends.
-        self.root.bind("<Configure>", lambda _event: self._place(), add="+")
+        self.root.bind("<Configure>", lambda event: self._place() if event.widget is self.root else None, add="+")
 
     # Widgets -----------------------------------------------------------------
     def _target(self, names):
@@ -162,79 +163,91 @@ class Tour:
                             ("<Left>", lambda _e: self.show(self.index - 1)), ("<Escape>", lambda _e: self.finish())):
             bubble.bind(key, action)
         self._place()
-        bubble.focus_force()
+        if bubble.state() != "withdrawn":
+            # Windows maps an override-redirect window lazily; settle it so its position is real.
+            bubble.deiconify()
+            bubble.update_idletasks()
+            bubble.focus_force()
 
     def _place(self):
-        if self.bubble is None:
+        if self.bubble is None or self._placing:
             return
+        self._placing = True
         try:
-            self.root.update_idletasks()
-        except tk.TclError:
-            return
-        _title, _text, names, tab = self.items[self.index]
-        widget, box = self._target(names)
-        if widget is not None and box is None:
-            box = (widget.winfo_rootx(), widget.winfo_rooty(), widget.winfo_width(), widget.winfo_height())
-        self.card.update_idletasks()
-        width, height = BUBBLE_WIDTH, self.card.winfo_reqheight()
-        root_x, root_y, root_w, root_h = self.root.winfo_rootx(), self.root.winfo_rooty(), self.root.winfo_width(), self.root.winfo_height()
-        canvas = self.canvas
-        canvas.delete("shape")
-        if box is None:
-            side = None
-            x, y = root_x + (root_w - width) // 2, root_y + (root_h - height) // 3
-            total_w, total_h, offset = width, height, (0, 0)
-        else:
-            bx, by, bw, bh = box
-            room = {"below": root_y + root_h - (by + bh), "above": by - root_y,
-                    "left": bx - root_x, "right": root_x + root_w - (bx + bw)}
-            if room["below"] >= height + ARROW + GAP + 10:
-                side = "below"
-            elif room["above"] >= height + ARROW + GAP + 10:
-                side = "above"
-            elif room["left"] >= width + ARROW + GAP + 10:
-                side = "left"
+            try:
+                self.root.update_idletasks()
+                viewable = self.root.winfo_viewable()
+            except tk.TclError:
+                return
+            if not viewable:
+                self.bubble.withdraw()
+                self._ring(None)
+                return
+            if self.bubble.state() == "withdrawn":
+                self.bubble.deiconify()
+            _title, _text, names, tab = self.items[self.index]
+            widget, box = self._target(names)
+            if widget is not None and box is None:
+                box = (widget.winfo_rootx(), widget.winfo_rooty(), widget.winfo_width(), widget.winfo_height())
+            self.card.update_idletasks()
+            width, height = BUBBLE_WIDTH, self.card.winfo_reqheight()
+            root_x, root_y, root_w, root_h = self.root.winfo_rootx(), self.root.winfo_rooty(), self.root.winfo_width(), self.root.winfo_height()
+            canvas = self.canvas
+            canvas.delete("shape")
+            if box is None:
+                side = None
+                x, y = root_x + (root_w - width) // 2, root_y + (root_h - height) // 3
+                total_w, total_h, offset = width, height, (0, 0)
             else:
-                side = "right"
-            centre_x, centre_y = bx + bw / 2, by + bh / 2
-            if side in ("below", "above"):
-                total_w, total_h = width, height + ARROW
-                x = int(min(max(centre_x - width / 2, root_x + 8), root_x + root_w - width - 8))
-                y = by + bh + GAP if side == "below" else by - GAP - total_h
-                offset = (0, ARROW if side == "below" else 0)
-            else:
-                total_w, total_h = width + ARROW, height
-                y = int(min(max(centre_y - height / 2, root_y + 8), root_y + root_h - height - 8))
-                x = bx - GAP - total_w if side == "left" else bx + bw + GAP
-                offset = (ARROW if side == "right" else 0, 0)
-        canvas.configure(width=total_w, height=total_h)
-        ox, oy = offset
-        fill, edge = COLORS["surface"], COLORS["accent"]
-        canvas.create_rectangle(ox + 1, oy + 1, ox + width - 1, oy + height - 1, fill=fill, outline=edge, width=2, tags="shape")
-        if side is not None:
-            # The pointer: a filled triangle from the bubble's edge to the target.
-            if side == "below":
-                tip = min(max(centre_x - x, 20), width - 20)
-                points = (tip - ARROW, ARROW + 2, tip, 0, tip + ARROW, ARROW + 2)
-            elif side == "above":
-                tip = min(max(centre_x - x, 20), width - 20)
-                points = (tip - ARROW, height - 2, tip, height + ARROW, tip + ARROW, height - 2)
-            elif side == "left":
-                tip = min(max(centre_y - y, 20), height - 20)
-                points = (width - 2, tip - ARROW, width + ARROW, tip, width - 2, tip + ARROW)
-            else:
-                tip = min(max(centre_y - y, 20), height - 20)
-                points = (ARROW + 2, tip - ARROW, 0, tip, ARROW + 2, tip + ARROW)
-            canvas.create_polygon(*points, fill=edge, outline=edge, tags="shape")
-        canvas.coords(self.card_window, ox + 2, oy + 2)
-        canvas.itemconfigure(self.card_window, width=width - 4, height=height - 4)
-        canvas.tag_raise(self.card_window)
-        self.bubble.geometry(f"{total_w}x{total_h}+{int(x)}+{int(y)}")
-        # Windows maps an override-redirect window lazily; settle it so its position is real.
-        self.bubble.deiconify()
-        self.bubble.update_idletasks()
-        self._ring(box)
-        self.side = side
+                bx, by, bw, bh = box
+                room = {"below": root_y + root_h - (by + bh), "above": by - root_y,
+                        "left": bx - root_x, "right": root_x + root_w - (bx + bw)}
+                if room["below"] >= height + ARROW + GAP + 10:
+                    side = "below"
+                elif room["above"] >= height + ARROW + GAP + 10:
+                    side = "above"
+                elif room["left"] >= width + ARROW + GAP + 10:
+                    side = "left"
+                else:
+                    side = "right"
+                centre_x, centre_y = bx + bw / 2, by + bh / 2
+                if side in ("below", "above"):
+                    total_w, total_h = width, height + ARROW
+                    x = int(min(max(centre_x - width / 2, root_x + 8), root_x + root_w - width - 8))
+                    y = by + bh + GAP if side == "below" else by - GAP - total_h
+                    offset = (0, ARROW if side == "below" else 0)
+                else:
+                    total_w, total_h = width + ARROW, height
+                    y = int(min(max(centre_y - height / 2, root_y + 8), root_y + root_h - height - 8))
+                    x = bx - GAP - total_w if side == "left" else bx + bw + GAP
+                    offset = (ARROW if side == "right" else 0, 0)
+            canvas.configure(width=total_w, height=total_h)
+            ox, oy = offset
+            fill, edge = COLORS["surface"], COLORS["accent"]
+            canvas.create_rectangle(ox + 1, oy + 1, ox + width - 1, oy + height - 1, fill=fill, outline=edge, width=2, tags="shape")
+            if side is not None:
+                # The pointer: a filled triangle from the bubble's edge to the target.
+                if side == "below":
+                    tip = min(max(centre_x - x, 20), width - 20)
+                    points = (tip - ARROW, ARROW + 2, tip, 0, tip + ARROW, ARROW + 2)
+                elif side == "above":
+                    tip = min(max(centre_x - x, 20), width - 20)
+                    points = (tip - ARROW, height - 2, tip, height + ARROW, tip + ARROW, height - 2)
+                elif side == "left":
+                    tip = min(max(centre_y - y, 20), height - 20)
+                    points = (width - 2, tip - ARROW, width + ARROW, tip, width - 2, tip + ARROW)
+                else:
+                    tip = min(max(centre_y - y, 20), height - 20)
+                    points = (ARROW + 2, tip - ARROW, 0, tip, ARROW + 2, tip + ARROW)
+                canvas.create_polygon(*points, fill=edge, outline=edge, tags="shape")
+            canvas.coords(self.card_window, ox + 2, oy + 2)
+            canvas.itemconfigure(self.card_window, width=width - 4, height=height - 4)
+            canvas.tag_raise(self.card_window)
+            self.bubble.geometry(f"{total_w}x{total_h}+{int(x)}+{int(y)}")
+            self._ring(box)
+            self.side = side
+        finally:
+            self._placing = False
 
     def _ring(self, box):
         if self.ring is not None:
