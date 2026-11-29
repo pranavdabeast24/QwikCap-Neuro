@@ -72,7 +72,7 @@ def public_record(record):
 
 def project_record(record):
     result = {key: record[key] for key in ("filename", "sourceData", "sourceHash", "values")}
-    for key in ("bundleSources", "bundleRecordId", "paceExportMode", "paceCorrections"):
+    for key in ("bundleSources", "bundleRecordId", "paceExportMode", "paceCorrections", "machineValues"):
         if key in record:
             result[key] = record[key]
     return result
@@ -502,6 +502,7 @@ class Workspace:
         output = self.process(data, filename, self.schema, rid)
         record = {**output, "id": rid, "filename": filename, "origin": origin, "status": "review", "confirmed": [], "updatedAt": now(), "sourceHash": source_hash, "sourceData": base64.b64encode(data).decode(), "reviewedBy": "", "revision": 1}
         record["values"] = {f["name"]: str(output.get("values", {}).get(f["name"], "")) for f in self.schema}
+        record["machineValues"] = dict(record["values"])
         if len(json.dumps([r["values"] for r in self.records] + [record["values"]], ensure_ascii=True).encode()) > MAX_VALUE_BYTES:
             shutil.rmtree(self.assets / rid, ignore_errors=True)
             raise InputError("Extracted review text exceeds the 4 MB session limit.")

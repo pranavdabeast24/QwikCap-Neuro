@@ -15,19 +15,33 @@ To run a clone or edit the software, follow [Run from source](docs/GETTING_START
 
 ## Process a document
 
-1. Click **Add documents…**. Select all PDFs for a patient, or a small batch of patients.
+1. Click **Add documents**. Select all PDFs for a patient, or a small batch of patients.
 2. Check every source sticker. MRN links the forms; name and birth date must agree. Select the verification checkbox and click **Check patient group**. Then click **Add checked patients**.
-3. Select a patient and a field. Compare its suggested answer with the source. Correct the answer or use **Redraw answer area**, then click **Confirm & next**.
-4. Choose **Layouts… > Save form layout…** to reuse corrected boxes on matching forms. Load that layout for the next batch.
+3. Select a patient. Scan the **Answers** list beside the source and correct any answer that is wrong.
+   Click **Confirm N matched** to confirm every answer the reader matched to a source box.
+   Then check each highlighted row (Blank, Unreadable, Inferred, Unsure, Scanned) and click **Confirm & next**.
+   Click an answer's ✓ cell to confirm or unconfirm it. Right-click an answer to **Redraw answer area** or expand a long text answer.
+4. Choose **Advanced > PACE fields and layouts > Save form layout…** to reuse corrected boxes on matching forms. Load that layout for the next batch.
 5. Enter your name in **Reviewer**, then click **Approve patient**.
-6. Open **Map & export**. For Excel, click **Use fields as columns**. Check the preview, click **Confirm column mapping**, then **Export XLSX…**. The supplied CSV template exports CSV instead.
+6. Open **Export**. Check the preview, click **Confirm column mapping**, then **Export XLSX…** or **Export CSV…**. Both use the same 512 PACE columns.
 7. Use **File > Save project as…** to keep the documents, answers and unfinished review.
 
 PACE is the only preset. The output has 512 columns and one row per approved patient.
 The answer list covers the uploaded forms. Empty columns for other forms stay empty.
-Use **Answer tools… > Add PACE field…**, clear Search, and choose **All instruments** to browse the full field catalog.
+Right-click an answer and choose **Add PACE field…**, clear Search, and choose **All instruments** to browse the full field catalog.
 A saved layout contains rules. A saved project also contains source documents and answers.
 Reopened projects require fresh review and approval.
+**Advanced > Show advanced controls** brings back the less-used buttons.
+
+### Correction log
+
+Each approval adds one line per answer to a log on this computer
+(macOS: `~/Library/Application Support/QwikCap/review-log.jsonl`; Windows: `%LOCALAPPDATA%\QwikCap\review-log.jsonl`).
+It records what the reader filled in, whether the answer was highlighted, and whether the reviewer kept, changed or redrew it.
+MRN, names, birth dates and record IDs are never stored. Other answers are, so keep the log under the same rules as patient files.
+Set `QWIKCAP_REVIEW_LOG=off` to turn it off, or to a file path to move it.
+**Advanced > Review > Correction report…** shows how often reviewers changed unhighlighted answers.
+Rely on **Confirm N matched** only once the report has enough answers and says it looks safe for your forms.
 
 [Try one supplied patient](docs/SIH_CLINIC_WORKFLOW.md) · [Four original intake PDFs](datasets/sih-variants-synthetic/README.md) · [Find fields and understand blanks](docs/FIELD_COVERAGE.md) · [Correct and reuse a layout](docs/CUSTOM_FORMS.md)
 

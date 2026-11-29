@@ -33,7 +33,7 @@ class OCRLayoutTests(unittest.TestCase):
             modes.append(command[4])
             return subprocess.CompletedProcess(command, 0, stdout=HEADER + outputs[len(modes) - 1], stderr=b"")
 
-        with tempfile.TemporaryDirectory() as folder, patch.object(pipeline, "_tesseract_path", return_value="fictional-tesseract"), patch.object(pipeline.subprocess, "run", side_effect=tesseract):
+        with tempfile.TemporaryDirectory() as folder, patch.object(pipeline, "_tesseract_path", return_value="fictional-tesseract"), patch.object(pipeline, "_vision_available", return_value=False), patch.object(pipeline.subprocess, "run", side_effect=tesseract):
             result = pipeline.process_document(image.getvalue(), "synthetic.png", schema, Path(folder), "layout")
         return result, modes
 

@@ -135,9 +135,16 @@ class SourcePreviewLayoutTests(unittest.TestCase):
                 self.assertTrue(app.zoom_out_button.winfo_ismapped())
                 self.assertTrue(app.larger_view_button.winfo_ismapped())
                 self.assertLess(app.check_patient_button.winfo_rooty(), app.field_tree.winfo_rooty())
-                self.assertLess(app.redraw_answer_button.winfo_rooty(), app.confirm_next_button.winfo_rooty())
+                # Only the review essentials show; redraw and expand live in the answer's right-click menu.
+                self.assertFalse(app.answer_tools_button.winfo_ismapped())
+                self.assertFalse(app.expand_answer_button.winfo_ismapped())
+                self.assertFalse(app.bundle_sources_button.winfo_ismapped())
+                self.assertFalse(app.confirm_check.winfo_ismapped())
+                self.assertEqual([app.answer_menu.entrycget(index, "label") for index in range(app.answer_menu.index("end") + 1)],
+                                 ["Redraw answer area", "Expand text answer…", "Add PACE field…"])
+                self.assertLess(app.confirm_matched_button.winfo_rooty(), app.field_tree.winfo_rooty())
                 self.assertLess(app.confirm_next_button.winfo_rooty(), app.reviewer_entry.winfo_rooty())
-                self.assertLess(app.reviewer_entry.winfo_rooty(), app.approve_button.winfo_rooty())
+                self.assertGreater(app.approve_button.winfo_rootx(), app.reviewer_entry.winfo_rootx())
                 self.assertLessEqual(app.approve_button.winfo_rooty() + app.approve_button.winfo_height(), self.root.winfo_rooty() + self.root.winfo_height())
                 self.assertLessEqual(app.larger_view_button.winfo_rootx() + app.larger_view_button.winfo_width(), app.canvas.winfo_rootx() + app.canvas.winfo_width())
 

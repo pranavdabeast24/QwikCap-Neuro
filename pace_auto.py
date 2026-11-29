@@ -167,7 +167,7 @@ def _identity(page, registration=False):
             name = re.fullmatch(r"(?:Patient\s*:?\s*)?([^,]+),\s*([^,]+)", literal, re.I)
             if name and line.get("words") and all(part[0].isalpha() and all(char.isalpha() or char in " .’'-" for char in part) for part in name.groups()):
                 box = clinic._box(line["words"])
-                if any(0 < clinic._box(dob_line["words"])["y"] - box["y"] < .055 and abs(clinic._box(dob_line["words"])["x"] - box["x"]) < .035 for dob_line in dob_lines):
+                if any(0 < clinic._dob_box(dob_line)["y"] - box["y"] < .055 and abs(clinic._dob_box(dob_line)["x"] - box["x"]) < .035 for dob_line in dob_lines):
                     names.append((pace.normalized(name[2]), pace.normalized(name[1])))
     if identity["firstName"] and identity["lastName"]:
         names.append((identity["firstName"], identity["lastName"]))

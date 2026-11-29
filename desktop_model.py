@@ -28,6 +28,7 @@ from neurology_profile import is_profile as is_neurology_profile, profile_schema
 from extraction_profiles import (is_profile, is_patient_profile, is_clinic_profile, profile_id, canonical_schema,
                                  applicable_fields, source_blocking_issues, bundle_identity_issues, is_auto_profile)
 import pace_auto
+import review_log
 from pace_profile import PROFILE as PACE_PROFILE
 from clinic_profile import PROFILE as CLINIC_PROFILE
 from form_types import (new_draft, validate_draft, compile_draft, parse_form_type,
@@ -124,6 +125,8 @@ class DesktopSession:
         self.pace_loadout = {"format": "qwikcap-pace-loadout-v1", "name": "PACE layouts", "rules": []}
         self._pace_pending = None
         self._pace_groups = []
+        # Set by the desktop app at launch; None keeps approvals out of any correction log.
+        self.review_log_path = None
 
     @property
     def phase(self):
@@ -343,6 +346,8 @@ class DesktopSession:
                     record["paceIdentityConfirmed"] = True
                     record["paceExportMode"] = "new"
                     pace_auto.apply_rules(record, self.pace_loadout["rules"])
+                    # Saved layouts are part of what the reader proposes; later redraws are reviewer corrections.
+                    record["machineValues"] = dict(record["values"])
                 draft = None
             elif self.form_type is not None:
                 if self.form_type["identifierField"] != "record_id" or ws.schema[0].get("region") != cover_rule["region"]:
@@ -665,7 +670,20 @@ class DesktopSession:
                                "reviewer": reviewer, "approve": approve,
                                "expectedRevision": record["revision"] if expected_revision is None else expected_revision})
         self.dirty = True
+        if approve and record["status"] == "approved":
+            self._log_approval(record)
         return copy.deepcopy(public_record(record))
+
+    def _log_approval(self, record):
+        """Append this approval to the local correction log. Logging never blocks an approval."""
+        if self.review_log_path is None:
+            return
+        schema = self.workspace.schema
+        try:
+            entries = review_log.approval_entries(schema, record, validate_values, record.get("applicableFields") or record["confirmed"], record.get("reviewedBy", ""))
+            review_log.append(entries, self.review_log_path)
+        except (OSError, ValueError) as exc:
+            self.workspace.log(f"Correction log not updated: {exc}")
 
     def _restore_bundle_sources(self, record, data, workspace):
         sources = record.get("bundleSources")
@@ -957,6 +975,9 @@ class DesktopSession:
                     added.update(paceIdentityConfirmed=False, paceExportMode="new", paceCorrections=corrections)
                     pace_auto.apply_rules(added, _pace_rules(loadout["rules"], corrections))
                 added.update(values=dict(values), validationErrors=validate_values(schema, values, added), confirmed=[], status="review", reviewedBy="")
+                machine = record.get("machineValues")
+                if isinstance(machine, dict) and set(machine) == set(values) and all(isinstance(v, str) and len(v) <= 4000 for v in machine.values()):
+                    added["machineValues"] = dict(machine)
                 if len(json.dumps([r["values"] for r in staged.records], ensure_ascii=True).encode()) > MAX_VALUE_BYTES:
                     raise InputError("Project review text exceeds the 4 MB session limit.")
             template = body.get("template")

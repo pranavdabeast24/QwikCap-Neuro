@@ -18,14 +18,14 @@ This changes that patient's answer. It does not teach the app to reuse that valu
 4. Check the new suggestion and correct it if necessary.
 5. Click **Confirm & next**.
 
-If a supported source has a missing field, choose **Answer tools… > Add PACE field…** to select the exact variable from its instrument. Draw that answer area and review it.
+If a supported source has a missing field, right-click an answer and choose **Add PACE field…** to select the exact variable from its instrument. Draw that answer area and review it.
 The app does not infer a different visit or questionnaire version from a similar label.
 
 ## Reuse the boxes
 
-Choose **Layouts… > Save form layout…** and save the JSON file outside the repository.
+Choose **Advanced > PACE fields and layouts > Save form layout…** and save the JSON file outside the repository.
 It contains field rules and form anchors, without patient answers, documents, filenames or identifiers.
-In another project, choose **Layouts… > Load form layout…**, then add the next patient's forms.
+In another project, choose **Advanced > PACE fields and layouts > Load form layout…**, then add the next patient's forms.
 The app checks the form anchors before using a saved box. Matching paper sizes alone are not enough.
 The sticker is found again on each source; it is not copied from the previous patient.
 

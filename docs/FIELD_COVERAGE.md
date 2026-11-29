@@ -7,7 +7,7 @@ The separate study-field catalog contains all 512 destinations.
 ## Find a REDCap field
 
 1. Open the source page containing the answer.
-2. Choose **Answer tools… > Add PACE field…**.
+2. Right-click an answer and choose **Add PACE field…**.
 3. Clear **Search** and select **All instruments** to see the complete catalog.
 4. Search for the exact variable name from the CSV header, or its label.
 5. Select the field and click **Use field**. Draw its answer area, then check the suggestion or enter the correct value.
