@@ -4,9 +4,21 @@ QwikCap reads scanned patient forms and fills in the answers for your REDCap pro
 You check the answers it highlights, approve each patient, and export a file ready for REDCap's Data Import Tool.
 Everything runs on your computer. No patient data is sent anywhere.
 
-## 1. Install and open
+## 1. Download and open
 
-On a Mac or Windows PC with Python 3.12:
+Download the latest version from [Releases](https://github.com/pranavdabeast24/QwikCap-Neuro/releases).
+You do not need Python or anything else.
+
+| Computer | Download | How to open |
+|---|---|---|
+| **Mac** (Apple Silicon: M1 or newer) | `QwikCap-Mac-arm64.dmg` | Open the .dmg and drag QwikCap to Applications. The first time, right-click QwikCap and choose **Open**. |
+| **Windows** 10 or 11 (64-bit) | `QwikCap-Windows-x64-Setup.exe` | Run it. No administrator rights are needed. If Windows shows "Windows protected your PC", click **More info › Run anyway**. |
+
+The warnings appear because the app is not yet signed by Apple or Microsoft.
+On Windows, `QwikCap-Windows-x64.zip` is a portable copy: extract it and open `QwikCap.exe`, keeping the whole folder together.
+Both versions read scanned forms on their own: the Mac app uses the Mac's built-in text recognition, and the Windows app includes Tesseract.
+
+To run from source instead (Python 3.12):
 
 ```bash
 python3 -m venv .venv
@@ -14,7 +26,7 @@ python3 -m venv .venv
 .venv/bin/python desktop.py
 ```
 
-On Windows, use `.venv\Scripts\python.exe` in place of `.venv/bin/python`. [More setup help](docs/GETTING_STARTED.md).
+On Windows, use `.venv\Scripts\python.exe`. [More setup help](docs/GETTING_STARTED.md) · [Build the apps yourself](docs/BUILDING.md).
 
 ## 2. Connect your REDCap project (first launch only)
 

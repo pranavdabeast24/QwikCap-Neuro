@@ -1,36 +1,32 @@
 # Open QwikCap on Windows
 
-Use a 64-bit Intel or AMD Windows computer.
+Use a 64-bit Windows 10 or 11 computer.
 
-1. Download `QwikCap-Windows-x64.zip` from the [updated prototype release](https://github.com/pranavdabeast24/capitolinus-form-extraction/releases/tag/v1.1.1-prototype).
-2. Right-click the ZIP in File Explorer.
-3. Choose **Extract All**.
-4. Open the extracted `QwikCap` folder.
-5. Double-click `QwikCap.exe`.
+## Install
 
-Keep the whole folder together.
-Do not move the executable away from `_internal`.
-You do not need Python, Excel, or a web browser to run the packaged app.
-The build is unsigned, so an institution may require IT approval.
+1. Download `QwikCap-Windows-x64-Setup.exe` from the [latest release](https://github.com/pranavdabeast24/QwikCap-Neuro/releases).
+2. Double-click it. It installs for your account only, so no administrator rights are needed.
+3. If Windows shows "Windows protected your PC", click **More info**, then **Run anyway**.
+   The installer is not yet signed, so an institution may require IT approval.
+4. Open QwikCap from the Start menu.
 
-## Try the sample forms
+To uninstall, use **Settings › Apps**. Your REDCap setup and correction log stay in `%LOCALAPPDATA%\QwikCap`.
 
-Follow the [one-patient walkthrough](SIH_CLINIC_WORKFLOW.md).
-PACE automatic review is ready when the app opens.
-Add PDFs, check the proposed patient groups, then review their suggested answers.
+## Portable copy
 
-The PDFs in the current clinic packet have text layers.
-They do not need an OCR installation.
-Scanned documents need a separate local OCR engine for suggested answers.
-Without OCR, automatic grouping cannot read a scan-only sticker. Use a searchable PDF or configure local OCR first.
-See [Tesseract's installation guide](https://tesseract-ocr.github.io/tessdoc/Installation.html) if you need scan support.
-QwikCap does not install or bundle Tesseract.
+`QwikCap-Windows-x64.zip` runs without installing.
+Right-click it, choose **Extract All**, open the `QwikCap` folder and double-click `QwikCap.exe`.
+Keep the whole folder together; the app needs the `_internal` folder beside it.
+
+## Scanned forms
+
+The Windows app includes [Tesseract OCR](https://github.com/tesseract-ocr/tesseract) (Apache License 2.0) for reading scanned pages.
+You do not need to install it separately.
+To use a different Tesseract, set `FORMBRIDGE_TESSERACT` to the full path of its `tesseract.exe`.
 
 ## If the app does not open
 
-Check that the ZIP is fully extracted and `_internal` is beside the executable.
 If device policy blocks the app, ask your IT team.
 If Excel has an export open, close it before replacing that file.
 
 Read [developer setup](GETTING_STARTED.md) to run the source and [Build the app](BUILDING.md) to package it.
-Read [test results](TESTING.md) for the platform checks and limits.

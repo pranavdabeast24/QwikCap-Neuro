@@ -37,11 +37,27 @@ Run these commands in PowerShell.
 The executable is `dist\windows\QwikCap\QwikCap.exe`.
 Keep its complete application folder, including `_internal` and the companion worker.
 
+## Build on GitHub
+
+`.github/workflows/desktop-build.yml` builds both apps on GitHub's machines.
+Run it from the Actions tab (**Run workflow**) for a test build; the files appear under the run's artifacts.
+Push a tag such as `v1.2.0-prototype` to publish them as a pre-release:
+
+```sh
+git tag v1.2.0-prototype
+git push origin v1.2.0-prototype
+```
+
+Each build runs the tests and checks the packaged app with fictional forms.
+The Mac build makes `QwikCap-Mac-arm64.dmg`.
+The Windows build installs Tesseract, ships it inside the app (`--tesseract`), and makes `QwikCap-Windows-x64-Setup.exe` with [Inno Setup](https://jrsoftware.org/isinfo.php) (`packaging/windows-installer.iss`) plus a portable ZIP.
+
 ## Check the build limits
 
 The builder preserves existing output. Choose a new `--dist-dir` for another build.
 It does not install build tools or dependencies.
-Windows scans need a separate local Tesseract installation.
+To ship OCR with a local Windows build, pass `--tesseract "C:\Program Files\Tesseract-OCR"`.
+Mac builds are ad hoc signed and not notarized. Windows builds are unsigned.
 
 Read [Testing](TESTING.md) for coverage and recorded platform limits.
 The automated checks do not prove the complete mouse-driven workflow.
