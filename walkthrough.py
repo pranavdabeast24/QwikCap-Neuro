@@ -230,6 +230,9 @@ class Tour:
         canvas.itemconfigure(self.card_window, width=width - 4, height=height - 4)
         canvas.tag_raise(self.card_window)
         self.bubble.geometry(f"{total_w}x{total_h}+{int(x)}+{int(y)}")
+        # Windows maps an override-redirect window lazily; settle it so its position is real.
+        self.bubble.deiconify()
+        self.bubble.update_idletasks()
         self._ring(box)
         self.side = side
 

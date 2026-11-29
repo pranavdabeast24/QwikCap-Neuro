@@ -172,7 +172,7 @@ finally:
             root.update()
             self.assertTrue(root.winfo_viewable())
             self.assertEqual(root.minsize(), (1024, 700))
-            self.assertEqual(tkfont.Font(root=root, font=root.option_get("font", "Font")).actual("family").casefold(), "segoe ui")
+            self.assertEqual(tkfont.nametofont("TkDefaultFont", root=root).actual("family").casefold(), "segoe ui")
             self.assertTrue(app.notebook.winfo_viewable())
             self.assertEqual(len(app.notebook.tabs()), 2)
             self.assertFalse(app.snapshot["records"])
