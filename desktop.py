@@ -174,8 +174,9 @@ class DesktopApp:
         style.configure("Error.TLabel", foreground=ERROR, font=(font, 11))
         style.configure("Summary.TLabel", foreground=TEXT, font=(font, 11, "bold"))
         style.configure("TButton", background=SURFACE, foreground=TEXT, bordercolor=OUTLINE, lightcolor=SURFACE, darkcolor=SURFACE,
-                        padding=(12, 6), relief="flat", borderwidth=1, focusthickness=0, anchor="center")
-        style.map("TButton", background=[("disabled", BG), ("pressed", "#e9ecf0"), ("active", HOVER)],
+                        padding=(12, 6), relief="solid", borderwidth=1, focusthickness=0, anchor="center")
+        # The clam theme draws no border at all for flat buttons; "solid" gives the 1px outline in bordercolor.
+        style.map("TButton", relief=[("pressed", "solid"), ("active", "solid")], background=[("disabled", BG), ("pressed", "#e9ecf0"), ("active", HOVER)],
                   foreground=[("disabled", "#a3abb7")], bordercolor=[("disabled", OUTLINE_MUTED), ("focus", ACCENT), ("active", ACCENT)],
                   lightcolor=[("pressed", "#e9ecf0"), ("active", HOVER)], darkcolor=[("pressed", "#e9ecf0"), ("active", HOVER)])
         style.configure("Compact.TButton", padding=(9, 4))
@@ -184,10 +185,10 @@ class DesktopApp:
         style.map("Accent.TButton", background=[("disabled", "#b8cbf6"), ("pressed", ACCENT_DARK), ("active", ACCENT_DARK)],
                   foreground=[("disabled", "white")], bordercolor=[("disabled", "#b8cbf6"), ("active", ACCENT_DARK)],
                   lightcolor=[("disabled", "#b8cbf6"), ("active", ACCENT_DARK)], darkcolor=[("disabled", "#b8cbf6"), ("active", ACCENT_DARK)])
-        style.configure("Icon.TButton", background=SURFACE, bordercolor=OUTLINE, lightcolor=SURFACE, darkcolor=SURFACE, padding=(7, 2), font=(font, 14))
+        style.configure("Icon.TButton", relief="solid", borderwidth=1, background=SURFACE, bordercolor=OUTLINE, lightcolor=SURFACE, darkcolor=SURFACE, padding=(7, 2), font=(font, 14))
         style.map("Icon.TButton", background=[("pressed", "#e3e7ec"), ("active", HOVER)], bordercolor=[("disabled", OUTLINE_MUTED), ("active", ACCENT)],
                   lightcolor=[("active", HOVER)], darkcolor=[("active", HOVER)], foreground=[("disabled", "#a3abb7")])
-        style.configure("TMenubutton", background=SURFACE, bordercolor=OUTLINE, lightcolor=SURFACE, darkcolor=SURFACE, padding=(10, 5), arrowcolor=MUTED)
+        style.configure("TMenubutton", relief="solid", borderwidth=1, background=SURFACE, bordercolor=OUTLINE, lightcolor=SURFACE, darkcolor=SURFACE, padding=(10, 5), arrowcolor=MUTED)
         style.map("TMenubutton", background=[("active", HOVER)])
         for name in ("TEntry", "TCombobox", "TSpinbox"):
             style.configure(name, fieldbackground=SURFACE, background=SURFACE, bordercolor=BORDER, lightcolor=SURFACE, darkcolor=SURFACE,
