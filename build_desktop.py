@@ -45,10 +45,22 @@ class BuildError(RuntimeError):
     pass
 
 
-def preflight(dist_dir: Path) -> str | None:
+def check_tesseract(folder: Path | None) -> None:
+    """A Tesseract folder to ship with the Windows app: tesseract.exe plus English language data."""
+    if folder is None:
+        return
+    if sys.platform != "win32":
+        raise BuildError("--tesseract is for Windows builds. The Mac app reads scans with Apple Vision.")
+    for name in ("tesseract.exe", "tessdata/eng.traineddata"):
+        if not (folder / name).is_file():
+            raise BuildError(f"The Tesseract folder has no {name}: {folder}")
+
+
+def preflight(dist_dir: Path, tesseract: Path | None = None) -> str | None:
     """Reject incomplete sources and missing tools before creating build output."""
     if sys.platform not in {"darwin", "win32"}:
         raise BuildError("Build on macOS for a Mac app, or Windows for a Windows app.")
+    check_tesseract(tesseract)
     missing_files = [name for name in (*REQUIRED_FILES, *STATIC_RESOURCES)
                      if not (ROOT / name).is_file() or (ROOT / name).is_symlink()]
     if missing_files:
@@ -94,8 +106,8 @@ def run(command: list[str], environment: dict[str, str]) -> None:
     subprocess.run(command, cwd=ROOT, env=environment, check=True)
 
 
-def build(work_dir: Path, dist_dir: Path) -> Path:
-    swiftc = preflight(dist_dir)
+def build(work_dir: Path, dist_dir: Path, tesseract: Path | None = None) -> Path:
+    swiftc = preflight(dist_dir, tesseract)
     work_dir.mkdir(parents=True, exist_ok=True)
     dist_dir.mkdir(parents=True, exist_ok=True)
     run_dir = Path(tempfile.mkdtemp(prefix="build-", dir=work_dir))
@@ -151,6 +163,10 @@ def build(work_dir: Path, dist_dir: Path) -> Path:
     executable = result / f"Contents/MacOS/{APP_BASENAME}" if sys.platform == "darwin" else result / f"{APP_BASENAME}.exe"
     if not executable.is_file():
         raise BuildError("The GUI build did not produce the expected native application.")
+    if tesseract is not None:
+        # pipeline._tesseract_path() looks for _internal/tesseract/tesseract.exe in a frozen Windows app.
+        shutil.copytree(tesseract, result / "_internal" / "tesseract")
+        print(f"Bundled Tesseract OCR from {tesseract}")
     print(f"Native application: {result}")
     print(f"Build intermediates and caches retained: {run_dir}")
     return result
@@ -160,9 +176,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--work-dir", type=Path, default=ROOT / "work" / "desktop-build")
     parser.add_argument("--dist-dir", type=Path, default=ROOT / "dist")
+    parser.add_argument("--tesseract", type=Path, help="Windows only: a Tesseract-OCR folder to ship inside the app for scanned forms.")
     args = parser.parse_args()
     try:
-        build(args.work_dir.expanduser().resolve(), args.dist_dir.expanduser().resolve())
+        build(args.work_dir.expanduser().resolve(), args.dist_dir.expanduser().resolve(),
+              args.tesseract.expanduser().resolve() if args.tesseract else None)
     except (BuildError, OSError, subprocess.CalledProcessError) as exc:
         print(f"Build failed: {exc}", file=sys.stderr)
         return 1

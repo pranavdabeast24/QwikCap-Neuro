@@ -246,8 +246,9 @@ class ScanAndFixFlowTests(unittest.TestCase):
                 self.root.update()
                 self.assertIsNotNone(tour.side, f"step {index + 1} points at a control")
                 bubble = tour.bubble
-                self.assertGreaterEqual(bubble.winfo_rootx(), self.root.winfo_rootx() - 1)
-                self.assertLessEqual(bubble.winfo_rootx() + bubble.winfo_width(), self.root.winfo_rootx() + self.root.winfo_width() + 1)
+                where = f"step {index + 1}: bubble {bubble.winfo_geometry()} mapped={bubble.winfo_ismapped()}, window {self.root.winfo_geometry()}"
+                self.assertGreaterEqual(bubble.winfo_rootx(), self.root.winfo_rootx() - 1, where)
+                self.assertLessEqual(bubble.winfo_rootx() + bubble.winfo_width(), self.root.winfo_rootx() + self.root.winfo_width() + 1, where)
             tour.finish()
             self.assertIsNone(app.tour)
             self.assertFalse(walkthrough.show_welcome(app.settings_dir))

@@ -72,6 +72,14 @@ def _tesseract_path() -> str | None:
         return None
     if override is not None:
         return executable(override)
+    if sys.platform == "win32" and getattr(sys, "frozen", False):
+        # The Windows download ships Tesseract inside the app folder (QwikCap/_internal/tesseract).
+        # The GUI runs from QwikCap/ and the worker from QwikCap/_internal/helpers/.
+        here = Path(sys.executable).resolve().parent
+        for base in (here / "_internal", here.parent, Path(getattr(sys, "_MEIPASS", here))):
+            found = executable(base / "tesseract" / "tesseract.exe")
+            if found:
+                return found
     found = shutil.which("tesseract")
     if sys.platform == "darwin" and not found:
         for location in ("/opt/homebrew/bin/tesseract", "/usr/local/bin/tesseract"):

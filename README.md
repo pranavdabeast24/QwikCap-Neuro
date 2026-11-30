@@ -4,17 +4,59 @@ QwikCap reads scanned patient forms and fills in the answers for your REDCap pro
 You check the answers it highlights, approve each patient, and export a file ready for REDCap's Data Import Tool.
 Everything runs on your computer. No patient data is sent anywhere.
 
-## 1. Install and open
+## 1. Install QwikCap
 
-On a Mac or Windows PC with Python 3.12:
+QwikCap works on Windows 10 or 11 and on Macs with Apple's own chip (2020 or newer).
+You don't need to install anything else.
 
-```bash
-python3 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt
-.venv/bin/python desktop.py
-```
+### Get the newest version
 
-On Windows, use `.venv\Scripts\python.exe` in place of `.venv/bin/python`. [More setup help](docs/GETTING_STARTED.md).
+1. Open the [download page](https://github.com/pranavdabeast24/QwikCap-Neuro/releases).
+2. Go to the version at the **top** of the page. It is the newest.
+3. Under **Assets**, click the file for your computer:
+   - **Windows:** `QwikCap-Windows-x64-Setup.exe`
+   - **Mac:** `QwikCap-Mac-arm64.dmg`
+
+### Windows
+
+1. Open the file you downloaded (it is usually in your **Downloads** folder).
+2. If a blue box says **Windows protected your PC**, click **More info**, then **Run anyway**.
+3. Click **Next** until it finishes. You don't need an administrator password.
+4. Open QwikCap from the **Start** menu.
+
+### Mac
+
+1. Open the file you downloaded (it is usually in your **Downloads** folder).
+2. In the window that appears, drag the **QwikCap** icon onto the **Applications** folder.
+3. Open your **Applications** folder. The first time only, **right-click** QwikCap and choose **Open**, then click **Open** again.
+   After that, open it like any other app.
+
+The warnings in these steps show up because QwikCap is new and not yet registered with Microsoft or Apple. They appear only the first time.
+
+**Not sure your Mac will work?** Click the Apple logo in the top-left corner of the screen, then **About This Mac**. If it says **Chip: Apple M1** (or M2, M3 and so on), it will. If it says **Intel**, this version won't run on it.
+
+### Updating to a newer version
+
+Download and install the newest version the same way. It replaces the old one.
+Your REDCap setup and correction history are kept. On a Mac, choose **Replace** when asked.
+
+<details>
+<summary>For IT staff and developers</summary>
+
+- The download page also has `QwikCap-Windows-x64.zip`, a copy that runs without installing. Extract it and open `QwikCap.exe`, keeping the whole folder together.
+- QwikCap reads scanned forms on the computer itself. The Mac app uses the Mac's built-in text recognition. The Windows app includes Tesseract (Apache 2.0 licence).
+- Settings are stored in `%LOCALAPPDATA%\QwikCap` on Windows and `~/Library/Application Support/QwikCap` on Mac. Updating or uninstalling the app keeps them.
+- To run from source with Python 3.12:
+
+  ```bash
+  python3 -m venv .venv
+  .venv/bin/python -m pip install -r requirements.txt
+  .venv/bin/python desktop.py
+  ```
+
+  On Windows, use `.venv\Scripts\python.exe`. See also [setup help](docs/GETTING_STARTED.md), [Windows notes](docs/WINDOWS.md) and [building the apps](docs/BUILDING.md).
+
+</details>
 
 ## 2. Connect your REDCap project (first launch only)
 
