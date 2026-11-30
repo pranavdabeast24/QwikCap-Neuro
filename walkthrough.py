@@ -162,10 +162,11 @@ class Tour:
         for key, action in (("<Right>", lambda _e: self.show(self.index + 1)), ("<Return>", lambda _e: self.finish() if last else self.show(self.index + 1)),
                             ("<Left>", lambda _e: self.show(self.index - 1)), ("<Escape>", lambda _e: self.finish())):
             bubble.bind(key, action)
+        # Windows puts an override-redirect window at the screen's corner when it first maps it,
+        # whatever geometry was set before. Map it first, then position it, then let it settle.
+        bubble.update_idletasks()
         self._place()
         if bubble.state() != "withdrawn":
-            # Windows maps an override-redirect window lazily; settle it so its position is real.
-            bubble.deiconify()
             bubble.update_idletasks()
             bubble.focus_force()
 
