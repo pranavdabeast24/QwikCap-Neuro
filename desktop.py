@@ -2060,7 +2060,8 @@ class DesktopApp:
         return "break"
 
     def _preview_hint(self, _event):
-        if not self.design_tool and not self.busy:
+        # Keep a "camera pages waiting" message in view rather than replacing it with the tip.
+        if not self.design_tool and not self.busy and not getattr(self, "_capture_queue", None):
             self.status.set("Double-click to zoom; Shift-double-click to zoom out. Command-wheel (Mac) or Ctrl-wheel (Windows) zooms at the pointer. Scroll to move; Shift-scroll moves sideways.")
 
     @staticmethod

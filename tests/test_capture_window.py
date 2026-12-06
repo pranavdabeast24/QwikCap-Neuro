@@ -554,6 +554,8 @@ class DesktopHandOffTests(unittest.TestCase):
                 time.sleep(.01)
             self.assertEqual(imported, [])
             self.assertIn("1 waiting", app.status.get())
+            app._preview_hint(None)   # the pointer moving over the page keeps the waiting count in view
+            self.assertIn("1 waiting", app.status.get())
             dialog.winfo_exists.return_value = False
             self.assertTrue(pump(self.root, lambda: cleanup.called and not app.busy))
         self.assertEqual(imported[0][0], ["/private/p1.pdf"])
@@ -647,7 +649,7 @@ class DesktopHandOffTests(unittest.TestCase):
             save_calls.append(True)
             app._submit("Saving review draft", lambda: (_ for _ in ()).throw(ValueError("Draft failed")), callback)
 
-        with patch.object(app, "_record", return_value={"id": "r1", "values": {}, "confirmed": []}), \
+        with patch.object(app, "_record", return_value={"id": "r1", "filename": "r1.pdf", "values": {}, "confirmed": []}), \
              patch.object(app, "_render", side_effect=lambda s: setattr(app, "snapshot", s)), \
              patch.object(app, "save_review", side_effect=fake_save_review), \
              patch.object(app, "_start_next_queued_capture", wraps=app._start_next_queued_capture) as start_next, \

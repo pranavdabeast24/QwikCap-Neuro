@@ -179,11 +179,14 @@ class FakeHelperTests(unittest.TestCase):
         self.assertEqual(cc.preferred_device([builtin, usb, usb_phone]), usb_phone)
 
     def test_unsupported_platform_says_how_to_continue(self):
-        with patch.object(cc.sys, "platform", "win32"):
-            self.assertIsNone(cc.helper_command(Path(self.folder.name)))
-            self.assertFalse(cc.camera_supported())
-            with self.assertRaisesRegex(cc.CameraError, "Add documents"):
-                cc.CameraHelper()
+        # Linux has no helper; Windows has none when neither the bundled helper nor OpenCV is there.
+        for platform in ("linux", "win32"):
+            with self.subTest(platform=platform), patch.object(cc.sys, "platform", platform), \
+                    patch.object(cc, "_windows_helper_command", return_value=None):
+                self.assertIsNone(cc.helper_command(Path(self.folder.name)))
+                self.assertFalse(cc.camera_supported())
+                with self.assertRaisesRegex(cc.CameraError, "Add documents"):
+                    cc.CameraHelper()
 
 
 @unittest.skipUnless(sys.platform == "darwin" and shutil.which("swiftc"), "The native camera helper is macOS-only.")
