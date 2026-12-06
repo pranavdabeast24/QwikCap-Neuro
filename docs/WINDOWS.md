@@ -24,6 +24,15 @@ The Windows app includes [Tesseract OCR](https://github.com/tesseract-ocr/tesser
 You do not need to install it separately.
 To use a different Tesseract, set `FORMBRIDGE_TESSERACT` to the full path of its `tesseract.exe`.
 
+## Document camera
+
+Plug a USB document camera into the computer, then choose **Capture from camera**.
+It needs no driver. QwikCap offers only cameras on a USB cable, and picks a document camera first.
+
+If the camera does not open, close other apps that use it (Teams, Zoom, the Camera app), and turn on
+**Settings › Privacy & security › Camera › Let desktop apps access your camera**.
+See [Capture forms from a camera](CAMERA_CAPTURE.md) for the patient-by-patient steps.
+
 ## If the app does not open
 
 If device policy blocks the app, ask your IT team.

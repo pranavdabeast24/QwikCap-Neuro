@@ -4,3 +4,6 @@ reportlab==4.4.9
 pypdf==6.10.0
 openpyxl==3.1.5
 defusedxml==0.7.1
+# Windows only: the document-camera helper (camera_helper.py) reads USB cameras through OpenCV.
+opencv-python-headless==4.12.0.88; sys_platform == "win32"
+numpy==2.2.6; sys_platform == "win32"

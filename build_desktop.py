@@ -9,6 +9,7 @@ import argparse
 from importlib import metadata, util
 import os
 from pathlib import Path
+import plistlib
 import shutil
 import subprocess
 import sys
@@ -37,12 +38,21 @@ REQUIRED_FILES = (
     "desktop.py", "preview_viewport.py", "branding.py", "desktop_model.py", "desktop_worker.py", "runtime_paths.py", "form_types.py",
     "pipeline.py", "worker.py", "templates.py", "template_worker.py", "server.py", "neurology_profile.py", "pace_profile.py", "pace_auto.py", "clinic_profile.py", "clinic_narratives.py", "extraction_profiles.py", "field_catalog.py", "limits.py",
     "study_profiles/pace.json", "spreadsheets/pace-import-template.csv", "source_bundle.py", "bundle_worker.py", "raster_marks.py", "review_log.py", "redcap_setup.py", "redcap_codebook.py", "walkthrough.py",
+    "camera_capture.py", "page_capture.py", "capture_window.py", "capture_session.py", "camera_sources.py",
+    "phone_camera.py", "private_files.py", "camera_helper.py",
     "requirements.txt", "requirements-build.txt",
 )
 
 
+CAMERA_USAGE = ("QwikCap uses the camera to photograph paper forms you place under it. "
+                "Photos stay on this computer.")
+
+
 class BuildError(RuntimeError):
     pass
+
+
+WINDOWS_CAMERA_MODULES = ("cv2", "numpy")   # the Windows camera helper reads USB cameras through OpenCV
 
 
 def check_tesseract(folder: Path | None) -> None:
@@ -92,12 +102,17 @@ def preflight(dist_dir: Path, tesseract: Path | None = None) -> str | None:
             + ". Choose a new --dist-dir; earlier output is never removed automatically."
         )
     if sys.platform == "darwin":
-        if not (ROOT / "native_ocr.swift").is_file():
-            raise BuildError("The macOS build requires native_ocr.swift.")
+        for source in ("native_ocr.swift", "native_camera.swift"):
+            if not (ROOT / source).is_file():
+                raise BuildError(f"The macOS build requires {source}.")
         swiftc = shutil.which("swiftc")
         if not swiftc:
             raise BuildError("The macOS build requires an already-installed Swift compiler (swiftc).")
         return swiftc
+    missing = [name for name in WINDOWS_CAMERA_MODULES if util.find_spec(name) is None]
+    if missing:
+        raise BuildError("The Windows build needs " + ", ".join(missing)
+                         + " for document-camera capture. Install requirements-build.txt first.")
     return None
 
 
@@ -117,6 +132,7 @@ def build(work_dir: Path, dist_dir: Path, tesseract: Path | None = None) -> Path
     spec_dir = run_dir / "specs"
     spec_dir.mkdir()
     native_binary: Path | None = None
+    camera_binary: Path | None = None
     if swiftc:
         module_cache = run_dir / "swift-module-cache"
         module_cache.mkdir()
@@ -129,6 +145,13 @@ def build(work_dir: Path, dist_dir: Path, tesseract: Path | None = None) -> Path
         ], environment)
         if not native_binary.is_file():
             raise BuildError("Swift completed without producing the native OCR executable.")
+        camera_binary = run_dir / "native_camera"
+        run([
+            swiftc, "-O", "-module-cache-path", str(module_cache),
+            str(ROOT / "native_camera.swift"), "-o", str(camera_binary),
+        ], environment)
+        if not camera_binary.is_file():
+            raise BuildError("Swift completed without producing the native camera executable.")
 
     common = [
         sys.executable, "-m", "PyInstaller", "--noupx",
@@ -158,11 +181,33 @@ def build(work_dir: Path, dist_dir: Path, tesseract: Path | None = None) -> Path
         gui_options += ["--add-data", f"{ROOT / name}:{Path(name).parent.as_posix()}"]
     if sys.platform == "darwin":
         gui_options += ["--osx-bundle-identifier", "com.capitolinusventures.qwikcap"]
-    run(common + gui_options + native_options + [str(ROOT / "desktop.py")], environment)
+    camera_options = ["--add-binary", f"{camera_binary}:."] if camera_binary else []
+    windows_camera: Path | None = None
+    if sys.platform == "win32":
+        # Its own small app beside QwikCap.exe, like native_camera on a Mac: OpenCV stays out of the main app.
+        camera_dist = run_dir / "camera-dist"
+        camera_options_win = [
+            sys.executable, "-m", "PyInstaller", "--noupx", "--specpath", str(spec_dir),
+            "--onedir", "--console", "--name", "QwikCapCamera",
+            "--distpath", str(camera_dist), "--workpath", str(run_dir / "camera-work"),
+        ]
+        for unused in ("tkinter", "pandas", "matplotlib", "scipy", "IPython", "pytest", "pypdfium2", "reportlab", "openpyxl"):
+            camera_options_win += ["--exclude-module", unused]
+        run(camera_options_win + [str(ROOT / "camera_helper.py")], environment)
+        windows_camera = camera_dist / "QwikCapCamera"
+        if not (windows_camera / "QwikCapCamera.exe").is_file():
+            raise BuildError("The camera helper build did not produce QwikCapCamera.exe.")
+    run(common + gui_options + native_options + camera_options + [str(ROOT / "desktop.py")], environment)
     result = dist_dir / (f"{APP_BASENAME}.app" if sys.platform == "darwin" else APP_BASENAME)
     executable = result / f"Contents/MacOS/{APP_BASENAME}" if sys.platform == "darwin" else result / f"{APP_BASENAME}.exe"
     if not executable.is_file():
         raise BuildError("The GUI build did not produce the expected native application.")
+    if sys.platform == "darwin":
+        add_camera_permission(result)
+    if windows_camera is not None:
+        # camera_capture.helper_command() looks for _internal/camera/QwikCapCamera.exe in a frozen Windows app.
+        shutil.copytree(windows_camera, result / "_internal" / "camera")
+        print("Bundled the Windows camera helper")
     if tesseract is not None:
         # pipeline._tesseract_path() looks for _internal/tesseract/tesseract.exe in a frozen Windows app.
         shutil.copytree(tesseract, result / "_internal" / "tesseract")
@@ -170,6 +215,23 @@ def build(work_dir: Path, dist_dir: Path, tesseract: Path | None = None) -> Path
     print(f"Native application: {result}")
     print(f"Build intermediates and caches retained: {run_dir}")
     return result
+
+
+def add_camera_permission(app: Path) -> None:
+    """Declare camera use in Info.plist; macOS stops an app that opens a camera without it.
+
+    Editing Info.plist invalidates PyInstaller's ad-hoc signature, so the bundle is re-signed ad hoc.
+    """
+    info = app / "Contents" / "Info.plist"
+    with info.open("rb") as handle:
+        plist = plistlib.load(handle)
+    plist["NSCameraUsageDescription"] = CAMERA_USAGE
+    with info.open("wb") as handle:
+        plistlib.dump(plist, handle)
+    codesign = shutil.which("codesign")
+    if not codesign:
+        raise BuildError("The macOS build requires codesign to re-sign the app after adding camera permission.")
+    run([codesign, "--force", "--deep", "--sign", "-", str(app)], os.environ.copy())
 
 
 def main() -> int:

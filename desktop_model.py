@@ -488,16 +488,27 @@ class DesktopSession:
             group["issues"] = list(dict.fromkeys(group["issues"]))
         return list(grouped.values())
 
-    def import_pace_documents(self, paths):
+    def import_pace_documents(self, paths, merge=False):
+        """Read PDFs and propose patient groups by MRN.
+
+        With ``merge``, the PDFs join a patient-group check that is already waiting (camera
+        capture adds one patient at a time while scanning continues). A failure then removes
+        only what this call added.
+        """
         if not is_auto_profile(self.workspace.schema):
             raise InputError("Use PACE automatic review before proposing patient groups.")
-        if self._pace_pending is not None:
+        if self._pace_pending is not None and not merge:
             raise InputError("Finish or cancel the current patient group check before adding more documents.")
         paths = list(paths)
         if not 1 <= len(paths) <= MAX_RECORDS:
             raise InputError("Choose a small batch of 1 to 60 PDFs. Process larger collections in separate saved projects.")
-        temporary, staged = _new_workspace()
-        staged.schema = copy.deepcopy(self.workspace.schema)
+        joining = self._pace_pending is not None
+        if joining:
+            temporary, staged = self._pace_pending
+        else:
+            temporary, staged = _new_workspace()
+            staged.schema = copy.deepcopy(self.workspace.schema)
+        kept_ids = {record["id"] for record in staged.records}
         failed = []
         self._active_workspace = staged
         try:
@@ -517,10 +528,18 @@ class DesktopSession:
                         from pypdf import PdfReader, PdfWriter
                         reader = PdfReader(io.BytesIO(data), strict=True)
                         page_groups = {}
+                        keys = []
                         for page in record["pages"]:
                             page_mrns = {identity.get("mrn") for identity in identities if identity.get("page") == page["page"] and identity.get("mrn")}
-                            key = next(iter(page_mrns)) if len(page_mrns) == 1 else "unresolved"
-                            page_groups.setdefault(key, []).append(page["page"])
+                            keys.append(next(iter(page_mrns)) if len(page_mrns) == 1 else None)
+                        # A page whose MRN could not be read joins its neighbours only when the
+                        # pages on both sides carry the same MRN (one patient's pages, scanned in a row).
+                        for index, key in enumerate(keys):
+                            before = next((value for value in reversed(keys[:index]) if value), None)
+                            after = next((value for value in keys[index + 1:] if value), None)
+                            if key is None and before is not None and before == after:
+                                key = before
+                            page_groups.setdefault(key or "unresolved", []).append(record["pages"][index]["page"])
                         staged.records.remove(record)
                         staged.prune_assets()
                         for index, page_numbers in enumerate(page_groups.values(), 1):
@@ -543,8 +562,12 @@ class DesktopSession:
             self._pace_pending, self._pace_groups = (temporary, staged), groups
             return {"added": [], "failed": failed, "groups": copy.deepcopy(groups)}
         except BaseException:
-            staged.stop_jobs()
-            temporary.cleanup()
+            if joining:
+                staged.records = [record for record in staged.records if record["id"] in kept_ids]
+                staged.prune_assets()
+            else:
+                staged.stop_jobs()
+                temporary.cleanup()
             raise
         finally:
             self._active_workspace = self.workspace

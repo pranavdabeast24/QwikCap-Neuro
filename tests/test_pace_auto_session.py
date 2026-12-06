@@ -140,6 +140,66 @@ class PaceAutoSessionTests(unittest.TestCase):
         self.assertEqual(len(self.session.workspace.records), 2)
         self.assertEqual({record["values"]["record_id"] for record in self.session.workspace.records}, {"NEW000001", "NEW000002"})
 
+    def test_camera_patients_join_a_waiting_patient_group_check(self):
+        first = self.session.import_pace_documents([self.source("camera-patient-1.pdf", mrn="00001234")])
+        self.assertEqual(len(first["groups"]), 1)
+        with self.assertRaisesRegex(InputError, "Finish or cancel"):
+            self.session.import_pace_documents([self.source("other.pdf", mrn="00005678", first="Grace")])
+        second = self.session.import_pace_documents([self.source("camera-patient-2.pdf", mrn="00005678", first="Grace")], merge=True)
+        self.assertEqual({group["mrn"] for group in second["groups"]}, {"00001234", "00005678"})
+        self.assertEqual(len(self.session.snapshot()["pendingPatientGroups"]), 2)
+        self.session.confirm_pace_groups([group["id"] for group in second["groups"]], True)
+        self.assertEqual(len(self.session.workspace.records), 2)
+
+    def test_a_failed_merge_keeps_the_patients_already_waiting(self):
+        self.session.import_pace_documents([self.source("camera-patient-1.pdf", mrn="00001234")])
+        staged = self.session._pace_pending[1]
+        before = [record["id"] for record in staged.records]
+        original = self.session._pending_groups
+        calls = []
+        def failing(workspace):
+            calls.append(True)
+            raise InputError("Fictional failure.")
+        self.session._pending_groups = failing
+        try:
+            with self.assertRaisesRegex(InputError, "Fictional failure"):
+                self.session.import_pace_documents([self.source("camera-patient-2.pdf", mrn="00005678", first="Grace")], merge=True)
+        finally:
+            self.session._pending_groups = original
+        self.assertEqual(calls, [True])
+        self.assertIsNotNone(self.session._pace_pending)
+        self.assertEqual([record["id"] for record in staged.records], before)
+        self.assertEqual(len(self.session.snapshot()["pendingPatientGroups"]), 1)
+
+    def test_a_page_without_a_readable_mrn_joins_the_patient_scanned_around_it(self):
+        def note_page():
+            output = io.BytesIO()
+            pdf = canvas.Canvas(output, pagesize=(612, 792), invariant=1)
+            pdf.drawString(40, 700, "Clinic notes continued")
+            pdf.save()
+            return PdfReader(io.BytesIO(output.getvalue())).pages[0]
+
+        def batch(name, pages):
+            writer = PdfWriter()
+            for page in pages:
+                writer.add_page(page)
+            path = self.directory / name
+            with path.open("wb") as stream:
+                writer.write(stream)
+            return path
+
+        ada = lambda: PdfReader(io.BytesIO(hit6_pdf(mrn="00001234"))).pages[0]
+        grace = lambda: PdfReader(io.BytesIO(hit6_pdf(mrn="00005678", first="Grace", last="Sample"))).pages[0]
+        result = self.session.import_pace_documents([batch("scanner-batch.pdf", [ada(), note_page(), ada(), grace()])])
+        pages = {group["mrn"]: sum(len(source["pages"]) for source in group["sources"]) for group in result["groups"]}
+        self.assertEqual(pages, {"00001234": 3, "00005678": 1})
+        self.session.cancel_pace_import()
+        # At a patient boundary the page is not guessed: it stays unresolved for a person to check.
+        result = self.session.import_pace_documents([batch("scanner-batch-2.pdf", [ada(), note_page(), grace()])])
+        pages = sorted(sum(len(source["pages"]) for source in group["sources"]) for group in result["groups"])
+        self.assertEqual(pages, [1, 1, 1])
+        self.assertTrue(any(not group["mrn"] for group in result["groups"]))
+
     def test_source_study_id_stays_distinct_and_unknown_layout_stays_blocked(self):
         record = self.confirmed(self.source(study="PRINTED-17"))
         self.assertEqual(record["values"]["record_id"], "NEW000001")

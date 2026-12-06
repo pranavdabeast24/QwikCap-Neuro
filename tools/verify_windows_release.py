@@ -138,6 +138,33 @@ def verify_packaged_helper(bundle, output, environment):
             "Packaged no-OCR scan must retain a blank suggestion for manual review")
 
 
+def verify_packaged_camera(bundle, environment, cwd):
+    """The bundled camera helper starts without Python on PATH and answers the camera protocol.
+
+    CI runners have no camera, so the list is usually empty; the point is that OpenCV, Media
+    Foundation and the helper load from the extracted folder.
+    """
+    helper = bundle / "_internal/camera/QwikCapCamera.exe"
+    require(helper.is_file(), "Packaged camera helper is missing")
+    commands = b'{"cmd":"list"}\n{"cmd":"grab","path":"C:\\\\not-private\\\\x.jpg"}\n{"cmd":"quit"}\n'
+    process = subprocess.Popen([str(helper)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                               cwd=cwd, env=environment, creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
+    try:
+        stdout, _stderr = process.communicate(commands, timeout=120)
+    except subprocess.TimeoutExpired:
+        terminate_tree(process)
+        process.communicate(timeout=15)
+        raise VerificationError("Packaged camera helper exceeded its deadline") from None
+    require(process.returncode == 0, "Packaged camera helper failed")
+    events = [json.loads(line) for line in stdout.decode("ascii").splitlines() if line.strip()]
+    require(events and events[0] == {"event": "ready"}, "Packaged camera helper did not start")
+    devices = next((event for event in events if event.get("event") == "devices"), None)
+    require(devices is not None and isinstance(devices.get("devices"), list), "Packaged camera helper did not list cameras")
+    require(any(event.get("event") == "error" and event.get("code") == "command" for event in events),
+            "Packaged camera helper accepted a photo path outside its private folder")
+    return len(devices["devices"])
+
+
 def verify(output, dist, report):
     require(sys.platform == "win32" and platform.machine().upper() in {"AMD64", "X86_64"},
             "This acceptance check requires native Windows x64")
@@ -219,6 +246,10 @@ def verify(output, dist, report):
     report["checks"].append(helper_check)
     verify_packaged_helper(extracted, relocation, isolated)
     helper_check["status"] = "passed"
+    camera_check = {"check": "extracted-camera-helper-without-python-path", "status": "failed"}
+    report["checks"].append(camera_check)
+    camera_check["camerasListed"] = verify_packaged_camera(extracted, isolated, relocation)
+    camera_check["status"] = "passed"
     run_check("packaged-pace-printed", [python, "-B", str(APP / "tools/verify_pace_printed.py"),
               "--helper", str(extracted / "_internal/helpers/FormbridgeWorker.exe"),
               "--output", str(output / "packaged-pace-printed")], report, isolated, relocation, 120)

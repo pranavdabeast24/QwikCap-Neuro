@@ -57,6 +57,7 @@ class DocumentError(ValueError):
 
 
 class _OCRLayout(Enum):
+    AUTO = "3"           # whole-page layout analysis: columns, boxes and stickers (camera page identification)
     BLOCK = "6"
     SINGLE_LINE = "7"
     SPARSE = "11"

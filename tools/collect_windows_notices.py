@@ -12,7 +12,8 @@ import shutil
 import sys
 
 PACKAGES = ("Pillow", "pypdfium2", "reportlab", "pypdf", "openpyxl", "defusedxml",
-            "charset-normalizer", "et-xmlfile", "pyinstaller")
+            "charset-normalizer", "et-xmlfile", "pyinstaller",
+            "opencv-python-headless", "numpy")   # the camera helper in _internal/camera
 NOTICE_NAMES = ("LICENSE", "LICENCE", "COPYING", "NOTICE", "AUTHORS")
 MAX_NOTICE_BYTES = 32 * 1024 * 1024
 MAX_NOTICE_FILES = 4096

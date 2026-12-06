@@ -29,6 +29,7 @@ from extraction_profiles import is_patient_profile
 from server import ROOT, validate_values, strict_json_loads
 from form_types import normalized_drag, percentage_region, validate_region
 from preview_viewport import PreviewViewport
+from camera_capture import camera_supported
 
 
 # Readers that ask for a human look even when they return a value.
@@ -128,6 +129,14 @@ class DesktopApp:
         # Set by main() at launch; None keeps tests and verification runs away from saved REDCap files.
         self.settings_dir = None
         self.redcap_dialog = None
+        self.capture_window = None
+        self._capture_queue = []
+        self._capture_draft_tried = False
+        self.camera_available = camera_supported()
+        if self.camera_available:
+            # Remove camera folders a crashed run may have left behind.
+            from private_files import sweep_in_background
+            sweep_in_background()
         self._setup_style()
         self._build()
         self._build_menu()
@@ -263,8 +272,10 @@ class DesktopApp:
         self.setup_fields_button.grid(row=0, column=1, padx=(0, 6))
         self.check_groups_button = ttk.Button(top, text="Check patient groups…", command=self.show_pace_groups)
         self.check_groups_button.grid(row=0, column=2, padx=(0, 6))
+        self.camera_button = ttk.Button(top, text="Capture from camera", command=self.capture_from_camera)
+        self.camera_button.grid(row=0, column=3, padx=(0, 6))
         self.add_documents_button = ttk.Button(top, text="Add documents", style="Accent.TButton", command=self.import_forms)
-        self.add_documents_button.grid(row=0, column=3)
+        self.add_documents_button.grid(row=0, column=4)
         layouts_menu = tk.Menu(self.layouts_button, tearoff=False)
         layouts_menu.add_command(label="Load form layout…", command=self.load_pace_loadout)
         layouts_menu.add_command(label="Save form layout…", command=self.save_pace_loadout)
@@ -1254,7 +1265,7 @@ class DesktopApp:
             ("Save project", self.save_project, None),
             ("Save project as…", lambda: self.save_project(save_as=True), "Shift-S"),
             ("Add documents…", self.import_forms, "i"),
-        ]:
+        ] + ([("Capture from camera…", self.capture_from_camera, None)] if getattr(self, "camera_available", False) else []):
             add(file_menu, label, command, key, "⇧" + key[-1] if key and key.startswith("Shift-") else None)
         file_menu.add_separator()
         file_menu.add_command(label="Set up REDCap project…", command=lambda: self.show_redcap_setup())
@@ -1416,6 +1427,8 @@ class DesktopApp:
                         messagebox.showwarning("Workspace cleanup", "The workspace could not be fully cleaned up. Local temporary files may remain. Close the app and remove them when no processing is running.", parent=self.root)
                     self._finish_close()
                     return
+                if kind != "error":
+                    self._capture_draft_tried = False
                 if self._after_busy:
                     action, self._after_busy = self._after_busy, None
                     action()
@@ -1429,14 +1442,20 @@ class DesktopApp:
                         callback(result)
         except queue.Empty:
             pass
+        if not self.busy and not self.closing:
+            self._start_next_queued_capture()
         self.root.after(60, self._poll)
 
     def _set_busy(self, busy):
         if busy:
             self._disabled_states = []
+            capture_toplevel = getattr(getattr(self, "capture_window", None), "window", None)
+            keep_enabled = (getattr(self, "cancel_button", None), getattr(self, "camera_button", None))
             def disable(widget):
                 for child in widget.winfo_children():
-                    if isinstance(child, (ttk.Button, ttk.Menubutton, ttk.Entry, ttk.Combobox, ttk.Checkbutton, ttk.Spinbox)) and child is not getattr(self, "cancel_button", None):
+                    if child is capture_toplevel:
+                        continue
+                    if isinstance(child, (ttk.Button, ttk.Menubutton, ttk.Entry, ttk.Combobox, ttk.Checkbutton, ttk.Spinbox)) and child not in keep_enabled:
                         self._disabled_states.append((child, child.state()))
                         child.state(["disabled"])
                     disable(child)
@@ -1485,6 +1504,7 @@ class DesktopApp:
         show(self.setup_fields_button, not draft and not review)
         show(self.layouts_button, auto and advanced)
         show(self.check_groups_button, auto and bool(state.get("pendingPatientGroups")))
+        show(self.camera_button, self.camera_available)
         show(self.answer_tools_button, auto and record is not None and advanced)
         # The group check is a required step; once done, rechecking lives in the Review menu.
         show(self.check_patient_button, auto and record is not None and (advanced or not record.get("paceIdentityConfirmed")))
@@ -1994,6 +2014,12 @@ class DesktopApp:
             return
         self._submit("Approving reviewed document", self._review_command(approve=True))
 
+    def _needs_draft_save(self):
+        if self._draft_unsent:
+            return True
+        reviewer_dirty = self._record() is not None and self.reviewer_var.get() != self.snapshot.get("reviewer", "")
+        return bool(self.editor_dirty or reviewer_dirty)
+
     def _with_draft(self, action):
         if self._draft_unsent:
             self._persist_design(lambda: self._with_draft(action))
@@ -2186,6 +2212,103 @@ class DesktopApp:
         if paths:
             self._with_draft(lambda: self._import_paths(paths))
 
+    def capture_from_camera(self):
+        if self.closing or not self.camera_available:
+            return
+        if self.capture_window is not None and self.capture_window.alive:
+            self.capture_window.lift()
+            return
+        from capture_window import CaptureWindow
+        self.capture_window = CaptureWindow(self.root, self._add_captured_pdf, on_close=self._capture_window_closed)
+
+    def _camera_open(self):
+        window = getattr(self, "capture_window", None)
+        return window is not None and getattr(window, "alive", False)
+
+    def _camera_active(self):
+        return self._camera_open() or bool(getattr(self, "_capture_queue", None))
+
+    def _capture_window_closed(self):
+        """When scanning stops, offer the patient groups that are waiting to be checked."""
+        if (not self.busy and not self.closing and not getattr(self, "_capture_queue", None)
+                and self.snapshot.get("pendingPatientGroups")):
+            self.show_pace_groups()
+
+    def _add_captured_pdf(self, path, cleanup):
+        """Accept one camera patient as a PDF; ``cleanup`` deletes it once read.
+
+        Patients wait in line while the app is busy or a patient-group check is open, then
+        everything waiting is read together and added to the patient groups to check.
+        """
+        if self.closing:
+            return False
+        queue_ = getattr(self, "_capture_queue", None)
+        if queue_ is None:
+            queue_ = []
+            self._capture_queue = queue_
+        queue_.append((path, cleanup))
+        self._capture_draft_tried = False
+        if self.busy or self._groups_dialog_open():
+            self.status.set(f"Camera pages queued for review ({len(queue_)} waiting)")
+        else:
+            self._start_next_queued_capture()
+            if not self.busy and queue_:
+                self.status.set(f"Camera pages queued for review ({len(queue_)} waiting). Save or undo your edits so they can be read.")
+        return True
+
+    def _groups_dialog_open(self):
+        dialog = getattr(self, "patient_groups_dialog", None)
+        try:
+            return dialog is not None and bool(dialog.winfo_exists())
+        except tk.TclError:
+            return False
+
+    def _start_next_queued_capture(self):
+        queue_ = getattr(self, "_capture_queue", None)
+        if not queue_ or self.busy or self.closing or self._groups_dialog_open():
+            return
+        if self._needs_draft_save():
+            if getattr(self, "_capture_draft_tried", False):
+                return
+            self._capture_draft_tried = True
+        else:
+            self._capture_draft_tried = False
+        self._with_draft(self._import_queued_captures)
+
+    def _import_queued_captures(self):
+        queue_ = getattr(self, "_capture_queue", None)
+        if not queue_ or self.busy or self.closing or self._groups_dialog_open():
+            return
+        self._capture_draft_tried = False
+        if self.snapshot.get("profile") == "pace-auto-v1":
+            waiting = list(queue_)
+            queue_.clear()
+        else:
+            waiting = [queue_.pop(0)]
+        paths = [path for path, _cleanup in waiting]
+
+        def cleanup():
+            for _path, remove in waiting:
+                if remove is not None:
+                    try:
+                        remove()
+                    except Exception:
+                        pass
+        self._import_paths(paths, cleanup=cleanup, from_camera=True)
+
+    def _discard_capture_queue(self):
+        queue_ = getattr(self, "_capture_queue", None)
+        if not queue_:
+            return
+        pending = list(queue_)
+        queue_.clear()
+        for _path, cleanup in pending:
+            if cleanup is not None:
+                try:
+                    cleanup()
+                except Exception:
+                    pass
+
     def combine_patient_pdfs(self):
         if self.busy:
             return
@@ -2366,17 +2489,36 @@ class DesktopApp:
             lines.extend([f'{index}. {source["filename"]}', f'Bundle pages {source["firstPage"]} through {source["lastPage"]} · {source["pages"]} original pages', "SHA-256: " + source["sha256"], ""])
         messagebox.showinfo("Patient bundle sources", "\n".join(lines), parent=self.root)
 
-    def _import_paths(self, paths):
+    def _import_paths(self, paths, cleanup=None, from_camera=False):
+        def guarded(call):
+            # A temporary source (a camera capture) is removed as soon as the import has read it.
+            if cleanup is None:
+                return call
+            def run():
+                try:
+                    return call()
+                finally:
+                    cleanup()
+            return run
         if self.snapshot.get("profile") == "pace-auto-v1":
             def complete_pace(result):
                 if result.get("failed"):
                     lines = [f'{failure["filename"]}: {failure["error"]}' for failure in result["failed"]]
                     messagebox.showwarning("PDF import summary", "\n".join(lines), parent=self.root)
-                if self.snapshot.get("pendingPatientGroups"):
+                pending = self.snapshot.get("pendingPatientGroups")
+                if pending and from_camera and self._camera_active():
+                    # Keep scanning: the check opens when the camera window closes, or from the button.
+                    count = len(pending)
+                    self.status.set(f"{count} patient{'s' if count != 1 else ''} read and ready to check. "
+                                    "Keep scanning, or choose Check patient groups.")
+                elif pending:
                     self.show_pace_groups()
                 else:
                     self.status.set("No patient groups are ready. Check the PDF import summary and use a smaller batch if needed.")
-            self._submit("Reading PDFs and proposing patient groups", lambda: self.session.import_pace_documents(paths), complete_pace)
+            importer = (lambda: self.session.import_pace_documents(paths, merge=True)) if from_camera else (lambda: self.session.import_pace_documents(paths))
+            if not self._submit("Reading camera pages and proposing patient groups" if from_camera else "Reading PDFs and proposing patient groups",
+                                guarded(importer), complete_pace) and cleanup:
+                cleanup()
             return
         operation_id = self._operation_id + 1
         def progress(current, total):
@@ -2387,7 +2529,8 @@ class DesktopApp:
                 messagebox.showwarning("Import summary", f'Imported {len(result["added"])} document(s).\n\n' + "\n".join(lines), parent=self.root)
             else:
                 self.status.set(f'Imported {len(result["added"])} document(s). Review every answer against the source.')
-        self._submit("Processing forms", lambda: self.session.import_documents(paths, progress), complete)
+        if not self._submit("Processing forms", guarded(lambda: self.session.import_documents(paths, progress)), complete) and cleanup:
+            cleanup()
 
     def import_example(self):
         self._with_draft(lambda: self._import_paths([ROOT / "samples/practice-01-text.pdf"]))
@@ -3074,11 +3217,25 @@ class DesktopApp:
     def open_project(self):
         if self.busy:
             return
+        if self._camera_active():
+            messagebox.showinfo(
+                "Camera capture is open",
+                "Close camera capture and wait until its patients have been read before starting or opening another project.",
+                parent=self.root,
+            )
+            return
         path = filedialog.askopenfilename(parent=self.root, title=f"Open {PRODUCT_NAME} project", filetypes=[(f"{PRODUCT_NAME} project", "*.json"), ("All files", "*")])
         if path:
             self._guard_unsaved(lambda: self._submit("Opening and reprocessing project", lambda: self.session.open_project(path), lambda _: self.status.set("Project opened. All confirmations and approvals require fresh review.")))
 
     def new_project(self):
+        if self._camera_active():
+            messagebox.showinfo(
+                "Camera capture is open",
+                "Close camera capture and wait until its patients have been read before starting or opening another project.",
+                parent=self.root,
+            )
+            return
         settings = getattr(self, "settings_dir", None)
         saved = redcap_setup.saved(settings) if settings else None
         def reset_project():
@@ -3232,6 +3389,9 @@ class DesktopApp:
             refresh()
 
         def configure():
+            if self._camera_active():
+                message.set("Close camera capture and wait until its patients have been read before starting or opening another project.")
+                return
             template, dictionary = chosen["template"].get(), chosen["dictionary"].get()
             def apply():
                 try:
@@ -3316,6 +3476,9 @@ class DesktopApp:
         self.commands.put((self._operation_id, self.session.close))
 
     def _finish_close(self):
+        self._discard_capture_queue()
+        if getattr(self, "capture_window", None) is not None:
+            self.capture_window.close()
         self.commands.put(None)
         self.photo = None
         self.root.destroy()

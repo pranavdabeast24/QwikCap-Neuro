@@ -102,3 +102,12 @@ qwikcap-project.json
 !docs/testing/SYNTHETIC_PACE_TWO_APPROVED.jpg
 !docs/testing/SYNTHETIC_PACE_MAPPING.jpg
 !docs/testing/SYNTHETIC_PACE_EXPORT.jpg
+
+# Compiled local helpers (built by build_desktop.py or by hand for faster source runs)
+/native_ocr
+/native_camera
+
+# Xcode user state and build output
+xcuserdata/
+/ios/**/build/
+/ios/**/DerivedData/
