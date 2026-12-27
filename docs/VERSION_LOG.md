@@ -21,7 +21,7 @@ Newest first. Every version here has a Git tag, so you can always go back to it.
 | Ignored key presses | Nothing happened | A message says why (still reading, or no camera) | `capture_window.py` |
 | Picture size on a Mac | 1920 x 1080 from USB cameras | The camera's largest usable picture (3264 x 2448 on the IPEVO V4K), kept at up to 280 dpi | `native_camera.swift`, `page_capture.py` |
 | Choosing a camera | Stopped if the first choice would not start | Tries the next camera and says which was skipped | `camera_capture.py`, `capture_window.py` |
-| Sideways or upside-down pages | Not corrected | Turned upright | `capture_session.py` |
+| Sideways or upside-down pages | Not corrected | Turned upright (Mac only) | `capture_session.py` |
 | Retaking a page with Space | Always replaced the old copy | Replaces it only when the MRN matches, so another patient's page is not lost | `capture_session.py` |
 
 ### Finding the patient and the form
@@ -71,9 +71,22 @@ Reading took about 15 to 25 seconds per patient.
 
 - The reading was tuned on these same two patients. Expect other pages to do somewhat worse.
 - Small, faint or messy marks and very short handwriting may be left blank.
-- The Windows app and the Windows model setup have not been tried with this version.
-- The automated tests were not run on the finished version. The new reading files have no tests of their own, and
-  some older tests may expect the 2.0 behavior.
+- The Windows app has been built and checked only on GitHub's computers. It has not been tried on a real PC with a
+  camera, and the Windows model setup has never been run.
+- Windows reads with Tesseract, which is weaker on handwriting than Apple's reader, so expect more blanks there.
+- On Windows, sideways or upside-down pages are not turned automatically.
+- The new reading files have no tests of their own.
+
+### After the tag
+
+Commits after `camera-2.1` do not change how the app works. They were needed to build it for Windows:
+
+- `8c09d86`: tests updated for 280 dpi pages; the handwriting setup files are included in the Windows downloads.
+- `36c3eef`: a timing failure fixed in one iPhone connection test.
+
+Build result for `36c3eef` on Windows: 621 tests run, none failed, 20 skipped. The packaged app also passed its
+checks. ([Installer build](https://github.com/pranavdabeast24/QwikCap-Neuro/actions/runs/52052021378),
+[portable build](https://github.com/pranavdabeast24/QwikCap-Neuro/actions/runs/52052023956))
 
 ## Camera 2.0, the base version (2026-12-05)
 
