@@ -178,6 +178,18 @@ class FakeHelperTests(unittest.TestCase):
         self.assertEqual(cc.preferred_device([builtin, usb, continuity, usb_phone]), usb_phone)
         self.assertEqual(cc.preferred_device([builtin, usb, usb_phone]), usb_phone)
 
+    def test_ranked_devices_order(self):
+        other = cc.CameraDevice("z", "Virtual Camera", "virtual")
+        builtin = cc.CameraDevice("a", "FaceTime HD Camera", "builtin", wired=True)
+        usb = cc.CameraDevice("b", "IPEVO V4K", "external", wired=True)
+        generic_usb = cc.CameraDevice("e", "Brio 100", "external", wired=True)
+        continuity = cc.CameraDevice("c", "Someone's Camera", "continuity")
+        usb_phone = cc.CameraDevice("d", "iPhone (USB cable)", "usb-phone", wired=True)
+        self.assertEqual(
+            cc.ranked_devices([builtin, other, usb, generic_usb, usb_phone, continuity]),
+            [usb_phone, continuity, usb, generic_usb, builtin, other],
+        )
+
     def test_unsupported_platform_says_how_to_continue(self):
         # Linux has no helper; Windows has none when neither the bundled helper nor OpenCV is there.
         for platform in ("linux", "win32"):

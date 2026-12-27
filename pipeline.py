@@ -20,12 +20,19 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 import uuid
 import sys
+import tempfile
 from typing import Any
 
-from PIL import Image, ImageOps, UnidentifiedImageError
+from PIL import Image, ImageDraw, ImageOps, UnidentifiedImageError
 from neurology_profile import extract as extract_neurology
+import checkboxes
+import flatten
+import handwriting
+import number_boxes
+import penmarks
 import raster_marks
 from extraction_profiles import (PROFILES, profile_id, is_profile, is_patient_profile,
                                  is_clinic_profile, is_auto_profile, applicable_fields)
@@ -338,14 +345,42 @@ def _merge_rows(lines: list[dict[str, Any]]) -> list[dict[str, Any]]:
 _CONFUSABLES = str.maketrans("аеорсухпнкмтвАЕОРСУХПНКМТВ", "aeopcyxnnkmtbAEOPCYXNHKMTB")
 
 
+READ_WORKERS = max(1, min(4, (os.cpu_count() or 2) // 2))
+
+
+def warm_vision_reader() -> None:
+    """Read a small sample so macOS prepares its recognition model before the first real page.
+
+    The first read by a newly installed copy can take most of a minute. Run off the main thread; never raises.
+    """
+    if sys.platform != "darwin":
+        return
+    try:
+        with tempfile.TemporaryDirectory(prefix="qwikcap-warm-") as folder:
+            sample = Path(folder) / "warm" / "sample.png"
+            sample.parent.mkdir()
+            image = Image.new("RGB", (900, 200), "white")
+            ImageDraw.Draw(image).text((40, 60), "Page 1 of 4", fill="black", font_size=60)
+            image.save(sample)
+            _vision_raw(sample)
+    except Exception:
+        pass
+
+
 def _vision_lines(path: Path) -> list[dict[str, Any]]:
+    return _merge_rows(_vision_raw(path))
+
+
+def _vision_raw(path: Path) -> list[dict[str, Any]]:
+    """Lines as Apple Vision reports them, words in reading order whichever way the page lies."""
     import json
 
     binary = Path(__file__).with_name("native_ocr")
     if binary.is_file() and os.access(binary, os.X_OK):
         command = [str(binary), str(path)]
     else:
-        cache = path.parent.parent / ".swift-module-cache"
+        # The real path: swift fails when its cache is reached through a symlink (/var on a Mac).
+        cache = path.resolve().parent.parent / ".swift-module-cache"
         cache.mkdir(parents=True, exist_ok=True, mode=0o700)
         command = [shutil.which("swift") or "/usr/bin/swift", "-module-cache-path", str(cache), str(Path(__file__).with_name("native_ocr.swift")), str(path)]
     result = subprocess.run(
@@ -378,7 +413,7 @@ def _vision_lines(path: Path) -> list[dict[str, Any]]:
             raise DocumentError("Local OCR produced too many words on this page.")
         if words:
             lines.append(_line(words, str(entry.get("text", "")).translate(_CONFUSABLES)))
-    return _merge_rows(lines)
+    return lines
 
 
 def _skew_angle(image: Image.Image) -> float:
@@ -406,6 +441,21 @@ def _deskew(path: Path) -> float:
     return angle
 
 
+def _flatten(path: Path) -> list[float] | None:
+    """Level the rows of a photographed page in place; returns the correction, or None when it was flat."""
+    try:
+        with Image.open(path) as image:
+            shape = flatten.measure(image)
+            if shape is None:
+                return None
+            level = flatten.apply(image.convert("RGB"), shape, "white")
+    except (ArithmeticError, ValueError):
+        return None
+    level.save(path, "PNG")
+    os.chmod(path, 0o600)
+    return shape
+
+
 def _crop_reader(path: Path, folder: Path):
     """OCR a small pixel crop (enlarged, with a white margin) and return its text."""
     def read(left: int, top: int, right: int, bottom: int) -> str:
@@ -423,6 +473,91 @@ def _crop_reader(path: Path, folder: Path):
         finally:
             target.unlink(missing_ok=True)
     return read
+
+
+BOX_SCALE = 4.0   # 288 dots per inch: all the detail a captured page holds
+
+
+def _full_detail(data: bytes, page: dict[str, Any]) -> Image.Image:
+    document = pdfium.PdfDocument(data)
+    try:
+        source = document[page["page"] - 1]
+        width, height = source.get_size()
+        scale = min(BOX_SCALE, math.sqrt(MAX_PIXELS / (width * height)) * .99, MAX_DIMENSION / max(width, height))
+        picture = source.render(scale=scale, may_draw_forms=False).to_pil().convert("L")
+    finally:
+        document.close()
+    if page.get("deskew"):
+        picture = picture.rotate(page["deskew"], resample=Image.Resampling.BICUBIC, fillcolor=255)
+    if page.get("flatten"):
+        picture = flatten.apply(picture, page["flatten"])
+    return picture
+
+
+def _read_up_close(data: bytes, pages: list[dict[str, Any]], folder: Path, types: dict[str, str]) -> None:
+    """Read number boxes and handwritten answers again from full-detail pictures. Never raises.
+
+    Fills ``dayBoxes`` and ``handReads`` on each page; the form readers prefer them to the first reading.
+    """
+    def read_lines(sheet):
+        target = folder / f"crop-{uuid.uuid4().hex}.png"
+        try:
+            sheet.save(target, "PNG")
+            os.chmod(target, 0o600)
+            return _ocr(target, *sheet.size)[0]
+        finally:
+            target.unlink(missing_ok=True)
+
+    jobs, places = [], []
+    for page in pages:
+        try:
+            columns = number_boxes.day_columns([word for line in page["lines"] for word in line.get("words", [])])
+            regions = page.get("answerRegions", {})
+            lists = page.get("boxRegions", {})
+            circled, tables = page.get("ringRegions", []), page.get("tickTables", [])
+            if not columns and not regions and not lists and not circled and not tables:
+                continue
+            picture = _full_detail(data, page)
+            for prefix, region in lists.items():
+                if found := checkboxes.find(picture, region):
+                    page.setdefault("closeBoxes", {})[prefix] = found
+            for heads, rows in tables:
+                page.setdefault("closeTicks", {}).update(penmarks.ticks(picture, heads, rows))
+            if circled:
+                found = penmarks.rings(picture, circled, page.get("rules", []))
+                penmarks.read_rings(picture, found, read_lines)
+                page["closeRings"] = found
+            if columns:
+                page["dayBoxes"] = number_boxes.read_days(picture, columns, read_lines)
+                for key, box in page["dayBoxes"].items():
+                    if not box["text"]:
+                        around = {"x": box["x"] - .03, "y": box["y"] - .003, "width": box["width"] + .06, "height": box["height"] + .006}
+                        cut, area = handwriting.crop(picture, around, "number")
+                        jobs.append((cut, "number", True))   # number_boxes already found ink here
+                        places.append((page, "day", key, area))
+            for name, item in regions.items():
+                kind = {"date": "date", "integer": "number", "number": "number"}.get(types.get(name), "text")
+                if name.endswith(("_date_v2", "_dates_v2", "_date", "_dates")):
+                    kind = "date"
+                cut, area = handwriting.crop(picture, item["region"], kind)
+                jobs.append((cut, kind, handwriting.has_ink(picture, item["region"], page.get("rules", []))))
+                places.append((page, kind, name, area))
+        except Exception:
+            continue   # the page keeps what the ordinary reading found
+    for (page, kind, name, area), result in zip(places, handwriting.read(jobs, read_lines)):
+        try:
+            if kind == "day":
+                # One faint box: accepted only when it completes exactly 28 days with the other three.
+                others = [box["text"] for key, box in page["dayBoxes"].items() if key != name]
+                number = re.fullmatch(r"\s*(\d{1,2})\s*", str(result.get("model", "")))
+                if number and len(others) == 3 and all(others) and sum(map(int, others)) + int(number[1]) == number_boxes.DAYS_TOTAL:
+                    page["dayBoxes"][name]["text"] = str(int(number[1]))
+                continue
+            settled = handwriting.settle(kind, result, area, page.get("rules", []), page["answerRegions"][name]["first"])
+            if settled:
+                page.setdefault("handReads", {})[name] = settled
+        except Exception:
+            continue
 
 
 def _ocr(path: Path, width: int, height: int, *, layout: _OCRLayout = _OCRLayout.BLOCK) -> tuple[list[dict[str, Any]], str, str | None]:
@@ -1109,19 +1244,33 @@ def process_document(data: bytes, filename: str, schema: list, asset_dir: Path, 
                 if side_by_side and same_row:
                     multicolumn_pages.add(region["page"])
         pipeline.append({"stage": "Render pages", "status": "complete", "detail": f"Rendered {len(pages)} page(s) into bounded local PNG previews."})
-        for page in pages:
-            if page["method"] is None:
-                if pdf_options.get("capture_clinic"):
-                    page["deskew"] = _deskew(page["path"])
-                layout = _OCRLayout.SPARSE if page["page"] in multicolumn_pages else _OCRLayout.BLOCK
-                lines, method, issue = _ocr(page["path"], page["width"], page["height"], layout=layout)
-                page["lines"], page["method"] = lines, method
-                if issue:
-                    issues.append(f"Page {page['page']}: {issue}")
-                elif lines and pdf_options.get("capture_clinic"):
-                    # Scans carry ticks and pen circles only as pixels; recover them as the
-                    # same controls/selections a text PDF provides.
-                    page.update(raster_marks.analyze(page["path"], lines, _crop_reader(page["path"], folder)))
+        def read_scan(page):
+            if pdf_options.get("capture_clinic"):
+                page["deskew"] = _deskew(page["path"])
+                page["flatten"] = _flatten(page["path"])
+            layout = _OCRLayout.SPARSE if page["page"] in multicolumn_pages else _OCRLayout.BLOCK
+            lines, method, issue = _ocr(page["path"], page["width"], page["height"], layout=layout)
+            page["lines"], page["method"] = lines, method
+            if not issue and lines and pdf_options.get("capture_clinic"):
+                # Scans carry ticks and pen circles only as pixels; recover them as the
+                # same controls/selections a text PDF provides.
+                page.update(raster_marks.analyze(page["path"], lines, _crop_reader(page["path"], folder)))
+            return issue
+        scans = [page for page in pages if page["method"] is None]
+        if scans:
+            # The readers are separate programs, so pages can be read side by side.
+            with ThreadPoolExecutor(min(READ_WORKERS, len(scans))) as pool:
+                for page, issue in zip(scans, pool.map(read_scan, scans)):
+                    if issue:
+                        issues.append(f"Page {page['page']}: {issue}")
+            if kind == "pdf" and pdf_options.get("capture_clinic"):
+                for page in scans:
+                    page["answerRegions"], page["boxRegions"] = {}, {}
+                    page["ringRegions"], page["tickTables"] = [], []
+                _extract_fields(schema, pages, data)   # finds where each answer is written
+                _read_up_close(data, scans, folder, {f["name"]: f.get("type", "") for f in schema})
+                for page in scans:
+                    del page["answerRegions"], page["boxRegions"], page["ringRegions"], page["tickTables"]
         # Native text can cover only a heading while answers remain in a raster.
         # Keep OCR as a distinct mapping layer: concatenating both layers would
         # duplicate region answers and lose the method behind each suggestion.

@@ -15,19 +15,20 @@ from pypdf import PdfReader
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import capture_window
-from camera_capture import CameraDevice, CapturedPhoto, PreviewFrame
+from camera_capture import CameraDevice, CameraError, CapturedPhoto, PreviewFrame
 from capture_session import PageInfo, UNKNOWN
 from camera_sources import CameraSources
 from camera_fixtures import DEFAULT_QUAD, form_page, simulate_photo
 
 
 class FakeHelper:
-    def __init__(self):
+    def __init__(self, fail_ids=None):
         self.folder = Path(tempfile.mkdtemp())
         self.frame = None
         self.notice_text = None
         self.started = None
         self.closed = False
+        self.fail_ids = dict(fail_ids or {})
         self.photos = []
         self.captures = []
         self.grabs = []
@@ -40,6 +41,8 @@ class FakeHelper:
         ]
 
     def start(self, device, preview_width=960):
+        if device.id in self.fail_ids:
+            raise CameraError(self.fail_ids[device.id])
         self.started = device
         return {"photoWidth": 4032, "photoHeight": 3024, "videoWidth": 1920, "videoHeight": 1440}
 
@@ -148,6 +151,7 @@ class CaptureWindowTests(unittest.TestCase):
             time.sleep(.02)
 
     def test_opens_the_iphone_and_auto_captures_each_new_page_once(self):
+        self.window.auto_var.set(True)
         self.assertEqual(self.helper.started.id, "phone")
         self.assertIn("Test iPhone Camera", self.window.status.get())
         self.assertIn("Live video is 1920 × 1440.", self.window.status.get())
@@ -170,6 +174,7 @@ class CaptureWindowTests(unittest.TestCase):
 
     def test_a_dropped_outline_or_lighting_change_does_not_capture_the_same_page_again(self):
         """The reported bug: one page sitting still was captured three times."""
+        self.window.auto_var.set(True)
         self.hold_still(1)
         self.assertTrue(pump(self.root, lambda: len(self.window.pages) == 1 and not self.window.capturing))
         sequence = 10
@@ -185,6 +190,7 @@ class CaptureWindowTests(unittest.TestCase):
         self.assertEqual(len(self.helper.grabs), 1)
 
     def test_a_new_page_placed_where_the_outline_moves_is_captured_once(self):
+        self.window.auto_var.set(True)
         self.hold_still(1)
         self.assertTrue(pump(self.root, lambda: len(self.window.pages) == 1 and not self.window.capturing))
         moved = [(x + .15, y) for x, y in DEFAULT_QUAD]       # the next sheet lies a little to the right
@@ -273,6 +279,7 @@ class CaptureWindowTests(unittest.TestCase):
         self.assertIn("New patient (MRN ••7654). Patient 1 sent for review.", self.window.status.get())
 
     def test_the_same_page_again_is_ignored_when_automatic_and_replaced_when_taken_by_hand(self):
+        self.window.auto_var.set(True)
         hit6 = PageInfo("hit6", True, 1, 1, "00123456")
         self.infos += [hit6, hit6]
         self.hold_still(1)
@@ -360,6 +367,71 @@ class CaptureWindowTests(unittest.TestCase):
             time.sleep(.02)
         self.assertFalse(folder.exists())
 
+    def test_done_scanning_sends_every_patient_without_asking_and_closes(self):
+        self.window.auto_var.set(False)
+        self.capture_now(PageInfo("hit6", True, 1, 1, "00123456"))
+        self.capture_now(PageInfo("hit6", True, 1, 1, "00999999"))
+        with patch.object(capture_window.messagebox, "askyesnocancel") as ask:
+            self.window.done_button.invoke()
+            self.assertTrue(pump(self.root, lambda: not self.window.alive))
+            ask.assert_not_called()
+        self.assertEqual(len(self.handed), 2)
+        self.assertEqual(self.closed_calls, [True])
+        for _path, cleanup in self.handed:
+            cleanup()
+
+    def test_done_scanning_waits_for_the_page_being_read_and_includes_it(self):
+        self.window.auto_var.set(False)
+        self.window.capture()
+        self.window.done_scanning()
+        self.assertTrue(self.window.alive)
+        self.assertTrue(pump(self.root, lambda: not self.window.alive))
+        self.assertEqual(len(self.handed), 1)
+        self.handed[0][1]()
+
+    def test_done_scanning_stays_open_when_the_last_page_or_hand_off_fails(self):
+        self.window.auto_var.set(False)
+        with patch.object(self.helper, "grab", side_effect=capture_window.CameraError("Camera busy")):
+            self.window.capture()
+            self.window.done_scanning()
+            self.assertTrue(pump(self.root, lambda: not self.window.capturing))
+        self.assertTrue(self.window.alive)
+        self.assertFalse(self.window._done_after_capture)
+        self.assertIn("Camera busy", self.window.status.get())
+        self.accept = False
+        self.capture_now()
+        self.window.done_scanning()
+        self.assertTrue(pump(self.root, lambda: self.window._sending == 0 and not self.window._close_after_send))
+        self.assertTrue(self.window.alive)
+        self.assertIn("could not accept", self.window.status.get())
+
+    def test_a_still_page_is_not_captured_until_space_is_pressed(self):
+        self.hold_still(1, count=8)
+        self.assertEqual(self.window.batch._order, 0)
+        self.assertFalse(self.window.capturing)
+        self.window.capture()
+        self.assertTrue(pump(self.root, lambda: self.window.batch._order == 1 and not self.window.capturing))
+
+    def test_choosing_a_camera_gives_the_keyboard_back_so_space_captures(self):
+        with patch.object(self.window.window, "focus_set") as focus:
+            self.window._camera_chosen()
+        focus.assert_called_once_with()
+
+    def test_done_scanning_with_nothing_scanned_says_so(self):
+        self.window.done_scanning()
+        self.assertTrue(self.window.alive)
+        self.assertIn("Nothing has been scanned yet", self.window.status.get())
+
+    def test_done_scanning_after_the_last_patient_was_sent_just_closes(self):
+        self.window.auto_var.set(False)
+        self.capture_now()
+        self.window.next_patient()
+        self.assertTrue(pump(self.root, lambda: self.window.sent_patients == 1))
+        self.window.done_scanning()
+        self.assertFalse(self.window.alive)
+        self.assertEqual(len(self.handed), 1)
+        self.handed[0][1]()
+
     def test_a_refused_hand_off_deletes_the_pdf(self):
         self.accept = False
         self.window.auto_var.set(False)
@@ -439,6 +511,41 @@ class CaptureWindowTests(unittest.TestCase):
             self.assertTrue(pump(self.root, lambda: self.window._sending == 0 and not self.window._close_after_send))
         self.assertTrue(self.window.alive)
         self.assertIn("could not be saved", self.window.status.get())
+
+    def test_falls_back_to_next_camera_when_preferred_camera_fails(self):
+        helper = FakeHelper(fail_ids={"phone": "Open the QwikCap Camera app"})
+        window = capture_window.CaptureWindow(
+            self.root, self.on_finish, helper_factory=lambda: helper, identify=self.identify
+        )
+        try:
+            self.assertTrue(pump(self.root, lambda: window.helper is helper))
+            self.assertEqual(helper.started.id, "cam")
+            self.assertIn("Using FaceTime HD Camera", window.status.get())
+            self.assertIn("Test iPhone Camera was skipped", window.status.get())
+            self.assertEqual([d.id for d in window.devices], ["cam", "phone"])
+            self.assertEqual(list(window.camera_box.cget("values")), ["FaceTime HD Camera", "Test iPhone Camera"])
+        finally:
+            window.close()
+
+    def test_reports_every_distinct_error_when_all_cameras_fail(self):
+        helper = FakeHelper(fail_ids={
+            "phone": "Open the QwikCap Camera app.",
+            "cam": "Close other apps that use it.",
+        })
+        window = capture_window.CaptureWindow(
+            self.root, self.on_finish, helper_factory=lambda: helper, identify=self.identify
+        )
+        try:
+            self.assertTrue(pump(self.root, lambda: window.status.get() != "Starting the camera…"))
+            self.assertTrue(helper.closed)
+            self.assertIsNone(window.helper)
+            status = window.status.get()
+            self.assertIn("Test iPhone Camera", status)
+            self.assertIn("Open the QwikCap Camera app.", status)
+            self.assertIn("FaceTime HD Camera", status)
+            self.assertIn("Close other apps that use it.", status)
+        finally:
+            window.close()
 
 
 class DesktopHandOffTests(unittest.TestCase):

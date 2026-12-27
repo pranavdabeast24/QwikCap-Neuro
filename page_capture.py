@@ -23,7 +23,8 @@ from PIL import Image, ImageFilter, ImageMath, ImageOps, ImageStat
 
 from limits import MAX_PAGES
 
-CAPTURE_DPI = 200            # stored page resolution; the reader renders letter pages at 144 DPI
+CAPTURE_DPI = 280            # stored page resolution, about what an 8-megapixel document camera sees
+REDUCED_DPI = 200            # used instead when a patient has too many pages to store at full detail
 LETTER = (8.5, 11.0)
 LETTER_TOLERANCE = .15       # measured aspect within 15% of letter snaps to letter
 MAX_CAPTURE_PAGES = MAX_PAGES - 2   # room for a bundle cover page
@@ -337,4 +338,8 @@ def pages_to_pdf(pages: Sequence[Image.Image], dpi: int = CAPTURE_DPI) -> bytes:
         data = output.getvalue()
         if len(data) <= MAX_PDF_BYTES:
             return data
+    if dpi > REDUCED_DPI:
+        share = REDUCED_DPI / dpi
+        return pages_to_pdf([image.resize((max(1, round(image.width * share)), max(1, round(image.height * share))),
+                                          Image.Resampling.LANCZOS) for image in images], REDUCED_DPI)
     raise ValueError("These pages are too large for one batch. Finish this batch and capture the rest in another.")

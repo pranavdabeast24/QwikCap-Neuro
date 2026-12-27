@@ -37,7 +37,7 @@ STATIC_RESOURCES = (
 REQUIRED_FILES = (
     "desktop.py", "preview_viewport.py", "branding.py", "desktop_model.py", "desktop_worker.py", "runtime_paths.py", "form_types.py",
     "pipeline.py", "worker.py", "templates.py", "template_worker.py", "server.py", "neurology_profile.py", "pace_profile.py", "pace_auto.py", "clinic_profile.py", "clinic_narratives.py", "extraction_profiles.py", "field_catalog.py", "limits.py",
-    "study_profiles/pace.json", "spreadsheets/pace-import-template.csv", "source_bundle.py", "bundle_worker.py", "raster_marks.py", "review_log.py", "redcap_setup.py", "redcap_codebook.py", "walkthrough.py",
+    "study_profiles/pace.json", "spreadsheets/pace-import-template.csv", "source_bundle.py", "bundle_worker.py", "raster_marks.py", "number_boxes.py", "checkboxes.py", "flatten.py", "penmarks.py", "handwriting.py", "local_model.py", "review_log.py", "redcap_setup.py", "redcap_codebook.py", "walkthrough.py",
     "camera_capture.py", "page_capture.py", "capture_window.py", "capture_session.py", "camera_sources.py",
     "phone_camera.py", "private_files.py", "camera_helper.py",
     "requirements.txt", "requirements-build.txt",

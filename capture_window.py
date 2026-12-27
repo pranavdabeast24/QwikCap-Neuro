@@ -17,7 +17,7 @@ from tkinter import messagebox, ttk
 
 from PIL import Image, ImageTk
 
-from camera_capture import CameraError, preferred_device
+from camera_capture import CameraError, ranked_devices
 from camera_sources import CameraSources
 from capture_session import PatientBatch, identify_page, masked_mrn
 from page_capture import MAX_CAPTURE_PAGES, PageNotFound, pages_to_pdf, prepare_page
@@ -97,6 +97,7 @@ class CaptureWindow:
         self.alive = True
         self._sending = 0
         self._close_after_send = False
+        self._done_after_capture = False   # Done scanning was pressed while a page was being read
         self._send_failed = False
         self._asking = False
         self._folder_box = [None]   # private folder for reading pages; made by the worker on first use
@@ -125,7 +126,8 @@ class CaptureWindow:
         window.bind("<Return>", self._return)
         window.bind("<KP_Enter>", self._return)
         self.status = tk.StringVar(value="Starting the camera…")
-        self.auto_var = tk.BooleanVar(value=True)
+        # Pages are taken by hand (Space). Automatic capture stays built but off, with no switch for it.
+        self.auto_var = tk.BooleanVar(value=False)
         self.video_var = tk.BooleanVar(value=True)
         self.camera_var = tk.StringVar()
         self._build()
@@ -147,7 +149,6 @@ class CaptureWindow:
         self.camera_box = ttk.Combobox(top, textvariable=self.camera_var, state="readonly", width=34)
         self.camera_box.grid(row=0, column=1, sticky="w")
         self.camera_box.bind("<<ComboboxSelected>>", self._camera_chosen)
-        ttk.Checkbutton(top, text="Capture automatically when the page is still", variable=self.auto_var).grid(row=0, column=2, padx=(12, 6))
         ttk.Checkbutton(top, text="Read from live video (no photo)", variable=self.video_var).grid(row=0, column=3, padx=(6, 12))
         ttk.Button(top, text="Rotate ↻", command=self.rotate).grid(row=0, column=4)
         self.status_label = ttk.Label(frame, textvariable=self.status, style="Small.TLabel", wraplength=1100)
@@ -189,14 +190,16 @@ class CaptureWindow:
 
         bottom = ttk.Frame(frame)
         bottom.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(12, 0))
-        self.capture_button = ttk.Button(bottom, text="Capture page (Space)", command=self.capture)
+        self.capture_button = ttk.Button(bottom, text="Capture page (Space)", style="Accent.TButton", command=self.capture)
         self.capture_button.pack(side="left")
-        self.next_button = ttk.Button(bottom, text="Next patient (Return)", style="Accent.TButton", command=self.next_patient)
+        self.next_button = ttk.Button(bottom, text="Next patient (Return)", command=self.next_patient)
         self.next_button.pack(side="left", padx=8)
-        ttk.Label(bottom, text="Pages are sorted by form. A new MRN starts the next patient by itself.",
-                  style="Small.TLabel").pack(side="left", padx=6)
+        self.done_button = ttk.Button(bottom, text="Done scanning", command=self.done_scanning)
+        self.done_button.pack(side="right")
         self.close_button = ttk.Button(bottom, text="Close", command=self.request_close)
-        self.close_button.pack(side="right")
+        self.close_button.pack(side="right", padx=8)
+        ttk.Label(bottom, text="A new MRN starts the next patient by itself.",
+                  style="Small.TLabel").pack(side="left", padx=6)
 
     def lift(self):
         if self.alive:
@@ -219,15 +222,28 @@ class CaptureWindow:
 
     @staticmethod
     def _open_camera(factory):
+        # Try the cameras best first. A camera that will not start (an iPhone on the cable
+        # without the QwikCap Camera app open, a camera busy in another app) must not hide
+        # the others: fall back to the next one and report why the better one was skipped.
         helper = factory()
         try:
             devices = helper.list_devices()
-            device = preferred_device(devices)
-            info = helper.start(device) if device else {}
+            skipped = []
+            for device in ranked_devices(devices):
+                try:
+                    info = helper.start(device)
+                except CameraError as exc:
+                    skipped.append((device, exc))
+                    continue
+                return helper, devices, device, info, skipped
+            if skipped:
+                if len({str(exc) for _, exc in skipped}) > 1:
+                    raise CameraError(" ".join(f"{d.name}: {exc}" for d, exc in skipped))
+                raise skipped[0][1]
         except Exception:
             helper.close()
             raise
-        return helper, devices, device, info
+        return helper, devices, None, {}, []
 
     @property
     def _folder(self):
@@ -245,6 +261,12 @@ class CaptureWindow:
         if folder_box[0] is None:
             folder_box[0] = make_private_dir("qwikcap-capture-")
         info = identify(page.image, folder_box[0])
+        if info.turn:
+            # The page lay sideways or upside down. Its form may still be readable, but its answers are not.
+            page.image = page.image.rotate(-info.turn, expand=True)
+            if info.turn != 180:
+                page.inches = (page.inches[1], page.inches[0])
+            info = identify(page.image, folder_box[0])
         return page, info, manual
 
     # -- Tk thread -------------------------------------------------------------------
@@ -293,13 +315,16 @@ class CaptureWindow:
             if error is not None:
                 self._say(self._message(error), error=True)
                 return
-            self.helper, self.devices, device, info = result
+            self.helper, self.devices, device, info, skipped = result
             self.camera_box.configure(values=[d.name for d in self.devices])
             if device is None:
                 self._say("No camera found. Connect a USB document camera, or an iPhone with the cable and the QwikCap Camera app, then reopen this window.", error=True)
                 return
             self.camera_var.set(device.name)
             self._started(device, info)
+            if skipped:
+                notes = " ".join(f"{d.name} was skipped: {exc}" for d, exc in skipped)
+                self._say(f"{self.status.get()} ({notes})")
         elif name == "start":
             if error is not None:
                 self._say(self._message(error), error=True)
@@ -308,10 +333,14 @@ class CaptureWindow:
                 self._started(device, info)
         elif name == "capture":
             self.capturing = False
+            done, self._done_after_capture = self._done_after_capture, False
             if error is not None:
+                # The page was not read, so stay open: the person may want to take it again.
                 self._say(self._message(error), error=True)
                 return
             self._page_captured(*result)
+            if done:
+                self.done_scanning()
         elif name == "send":
             self._sending -= 1
             number, count, data = result if error is None else (None, 0, None)
@@ -332,8 +361,9 @@ class CaptureWindow:
         patient = outcome.patient
         mrn = masked_mrn(info.mrn)
         if outcome.kind == "repeat":
-            self._say(f"{info.label} is already captured for this patient, so it was not added. "
-                      "Place the next page. If this is the next patient's copy, press Next patient.")
+            unread = "" if info.mrn else " Its MRN was not read."
+            self._say(f"{info.label} is already captured for this patient, so it was not added.{unread} "
+                      "If this is the next patient's copy, press Next patient. To retake it, remove the old page first.", error=manual)
             self._refresh_pages()
             return
         if outcome.kind == "new-patient":
@@ -359,7 +389,7 @@ class CaptureWindow:
             sizes.append(f"Photos are {info['photoWidth']} × {info['photoHeight']}.")
         size = (" " + " ".join(sizes)) if sizes else ""
         self._say(f"Using {device.name}.{size} Place a page flat under the camera, on a dark surface if you can. "
-                  "Feed one patient's forms in any order, then the next patient's.")
+                  "Press Space to capture each page. Feed one patient's forms in any order, then the next patient's.")
 
     @staticmethod
     def _message(error) -> str:
@@ -368,6 +398,7 @@ class CaptureWindow:
         return "The camera step failed. Try again, or close and reopen camera capture."
 
     def _camera_chosen(self, _event=None):
+        self.window.focus_set()   # the list would otherwise keep the keyboard, and Space would not capture
         device = next((d for d in self.devices if d.name == self.camera_var.get()), None)
         if device is None or self.helper is None:
             return
@@ -439,7 +470,12 @@ class CaptureWindow:
         return "break"
 
     def capture(self, manual=True):
-        if self.capturing or self._close_after_send or self._asking or self.helper is None or not self.alive:
+        if self._close_after_send or self._asking or not self.alive:
+            return
+        if self.capturing or self.helper is None:
+            if manual:   # never ignore a key press silently
+                self._say("Still reading the last page. The first page after opening QwikCap can take up to a minute."
+                          if self.capturing else "The camera is not on. Choose it in the list at the top, or plug it in again.", error=True)
             return
         if len(self.batch.current.entries) >= MAX_CAPTURE_PAGES:
             self._say(f"This patient has {MAX_CAPTURE_PAGES} pages, the most one patient can hold. "
@@ -565,6 +601,31 @@ class CaptureWindow:
         self._say(f"The app could not accept patient {number} right now. Capture the pages again.", error=True)
         return False
 
+    def done_scanning(self):
+        """Send the last patient without asking, close the camera, and let the app load everyone scanned."""
+        if not self.alive or self._close_after_send or self._asking:
+            return
+        if self.capturing:
+            self._done_after_capture = True
+            self._say("Reading the last page, then loading the scanned patients…")
+            return
+        if not self.batch.current.entries and not self.sent_patients and not self._sending:
+            self._say("Nothing has been scanned yet. Place the first page, or choose Close.", error=True)
+            return
+        self._send_last_and_close()
+
+    def _send_last_and_close(self):
+        """Hand off the current patient, if any, and close once every patient has been handed off."""
+        finished = self.batch.next_patient()
+        if finished is not None:
+            self._send(finished)
+        if self._sending:
+            self._send_failed = False
+            self._close_after_send = True
+            self._say("Sending the last patient for review…")
+            return
+        self.close()
+
     def request_close(self):
         if not self.alive or self._close_after_send or self._asking:
             return
@@ -587,9 +648,8 @@ class CaptureWindow:
                 if self.capturing:
                     self._say("Wait for the page being read, then close.", error=True)
                     return
-                finished = self.batch.next_patient()
-                if finished is not None:
-                    self._send(finished)
+                self._send_last_and_close()
+                return
         if self._sending:
             self._send_failed = False
             self._close_after_send = True

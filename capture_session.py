@@ -32,6 +32,9 @@ FORM_NAMES = {
 }
 
 
+QUESTIONNAIRES = ("duke_neuroradiology_headache_questionnaire", "duke_neuroradiology_headache_questionnaire_patient")
+
+
 @dataclass(frozen=True)
 class PageInfo:
     """What was read from one page. Empty values mean "not read"."""
@@ -42,6 +45,8 @@ class PageInfo:
     mrn: str = ""
     name: tuple[str, str] = ("", "")  # (first, last), casefolded
     dob: str = ""
+    turn: int = 0                    # degrees clockwise that would put a sideways or upside-down page upright
+    later_page: int | None = None    # an untitled questionnaire page (2 to 4), known by its headings only
 
     @property
     def label(self) -> str:
@@ -65,6 +70,7 @@ class PageInfo:
 UNKNOWN = PageInfo()
 
 
+IDENTIFY_SIDE = 2200            # 200 dots per inch on a letter page: enough to recognize the form, and quicker
 TESSERACT_SCALES = (1.5, 1.0)   # two reads of the whole page, combined by ``combine``
 
 
@@ -80,11 +86,13 @@ def identify_page(image, folder: Path) -> PageInfo:
     try:
         import pace_auto
         import pipeline
+        from PIL import Image
     except Exception:
         return UNKNOWN
     try:
         method, executable = pipeline._ocr_engine()
         gray = image.convert("L")
+        gray.thumbnail((IDENTIFY_SIDE, IDENTIFY_SIDE), Image.Resampling.LANCZOS)
         if method == "tesseract":
             with ThreadPoolExecutor(len(TESSERACT_SCALES)) as pool:
                 reads = list(pool.map(lambda item: _tesseract_read(gray, folder, item[0], item[1], executable, pipeline, pace_auto),
@@ -92,12 +100,34 @@ def identify_page(image, folder: Path) -> PageInfo:
             return combine(reads)
         path = _write_page(gray, folder, "identify.png")
         try:
-            lines, _method, _note = pipeline._ocr(path, gray.width, gray.height)
+            raw = pipeline._vision_raw(path)
         finally:
             _unlink(path)
-        return info_from_lines(lines, pace_auto)
+        return replace(info_from_lines(pipeline._merge_rows(raw), pace_auto), turn=page_turn(raw, gray.width, gray.height))
     except Exception:
         return UNKNOWN
+
+
+def page_turn(lines, width: int, height: int) -> int:
+    """How far to turn a page clockwise so its text reads left to right.
+
+    Each line's words come in reading order, so the direction from its first word to its last shows
+    how the page lies. The page is turned only when long lines clearly agree.
+    """
+    votes = {0: 0.0, 90: 0.0, 180: 0.0, 270: 0.0}
+    for line in lines:
+        words = line.get("words", [])
+        if len(words) < 3:
+            continue
+        (x1, y1), (x2, y2) = (((word["x"] + word["width"] / 2) * width, (word["y"] + word["height"] / 2) * height)
+                              for word in (words[0], words[-1]))
+        across, down = x2 - x1, y2 - y1
+        if abs(across) >= abs(down):
+            votes[0 if across > 0 else 180] += abs(across)
+        else:
+            votes[270 if down > 0 else 90] += abs(down)
+    best = max(votes, key=votes.get)
+    return best if votes[best] > .7 * sum(votes.values()) else 0
 
 
 def _write_page(gray, folder: Path, name: str) -> Path:
@@ -154,14 +184,16 @@ def combine(reads: list[PageInfo]) -> PageInfo:
 def info_from_lines(lines: list[dict[str, Any]], pace_auto=None) -> PageInfo:
     if pace_auto is None:
         import pace_auto
-    page = {"page": 1, "lines": lines}
+    # Every captured page is a picture, so its title counts when the small form code was not read.
+    page = pace_auto.scan_forms([{"page": 1, "lines": lines, "method": "apple-vision"}])[0]
     form, layout, first = pace_auto._recognize(page)
     identity, _problems = pace_auto._identity(page, form == "patient_records" and layout == "clinic")
     declaration = pace_auto._page_declaration(page)
     mrn = identity.get("mrn", "")
     name = tuple(" ".join(str(identity.get(key, "")).split()).casefold() for key in ("firstName", "lastName"))
     return PageInfo(form=form, first=bool(first), number=declaration[0] if declaration else None,
-                    count=declaration[1] if declaration else None, mrn=mrn or "", name=name, dob=identity.get("dob", "") or "")
+                    count=declaration[1] if declaration else None, mrn=mrn or "", name=name, dob=identity.get("dob", "") or "",
+                    later_page=None if form else pace_auto.clinic.scan_questionnaire_page(page))
 
 
 def mrn_shape(mrn: str) -> str:
@@ -257,6 +289,7 @@ class PatientBatch:
 
     def add(self, page, info: PageInfo, *, manual: bool) -> Outcome:
         self._order += 1
+        info = self._settle_later_page(info)
         entry = CapturedEntry(page, info, self._order)
         self.skipped = None
         current = self.current
@@ -269,13 +302,23 @@ class PatientBatch:
             return Outcome("new-patient", self.current, finished=finished)
         existing = current.find(info.key)
         if existing is not None:
-            if not manual:
+            # A page taken by hand replaces the old copy only when it is known to be this patient's. If its
+            # sticker was not read, it may be the next patient's copy, and replacing would lose a page.
+            known = bool(info.mrn and info.mrn == current.mrn) or current.same_person(info)
+            if not manual or not known:
                 self.skipped = entry
                 return Outcome("repeat", current, replaced=existing)
             current.entries[existing] = CapturedEntry(page, info, current.entries[existing].order)
             return Outcome("replaced", current, replaced=existing)
         current.entries.append(entry)
         return Outcome("added", current)
+
+    def _settle_later_page(self, info: PageInfo) -> PageInfo:
+        """Name an untitled questionnaire page after the one questionnaire this patient already has."""
+        forms = {entry.info.form for entry in self.current.entries if entry.info.form in QUESTIONNAIRES}
+        if info.form or not info.later_page or len(forms) != 1 or (info.mrn and self.current.mrn and info.mrn != self.current.mrn):
+            return info
+        return replace(info, form=next(iter(forms)), number=info.later_page, count=4)
 
     def next_patient(self) -> Patient | None:
         """Finish the current patient. A page just refused as a repeat starts the next patient,

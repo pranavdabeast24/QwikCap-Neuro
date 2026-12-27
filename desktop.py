@@ -22,6 +22,8 @@ from PIL import Image, ImageTk
 
 from branding import COPYRIGHT_NOTICE, PRODUCT_NAME
 from desktop_model import DesktopSession, InputError, Cancelled
+import local_model
+import pipeline
 import review_log
 import redcap_setup
 import walkthrough
@@ -1924,11 +1926,13 @@ class DesktopApp:
         detail = self._unsupported_pace_layout_message(self._record()) or errors.get(field["name"], f'{field["name"]} · {field["type"]}' + (" · required" if field["required"] else " · optional"))
         if field["required"] and not value and self._record() and field["name"] in self._record().get("sourceContext", {}).get("unansweredFields", []):
             detail = "Required question has no marked source answer. Confirm the source blank to retain missing data."
+        if not value and self._record() and field["name"] in self._record().get("sourceContext", {}).get("unreadFields", []):
+            detail = "QwikCap could not read this answer. Look at the page and enter it. Confirm it as blank only if the page is blank."
         if self.snapshot.get("profile") and field["name"] == "document_id" and field["name"] not in errors:
             detail = "Derived source reference; no PDF region. Review identity fields separately."
         self.field_detail.set(detail)
         if hasattr(self, "field_detail_label"):
-            self.field_detail_label.configure(style="Error.TLabel" if field["name"] in errors or "no marked source answer" in detail else "Small.TLabel")
+            self.field_detail_label.configure(style="Error.TLabel" if field["name"] in errors or "no marked source answer" in detail or "could not read this answer" in detail else "Small.TLabel")
         self._rendering = False
         self._refresh_presentation()
 
@@ -2560,7 +2564,7 @@ class DesktopApp:
         frame.columnconfigure(0, weight=1)
         frame.rowconfigure(3, weight=1)
         ttk.Label(frame, text="Check patient groups", style="Heading.TLabel").grid(row=0, column=0, sticky="w")
-        ttk.Label(frame, text="MRN groups these PDFs. Check the sticker on every source. Names and birth dates must agree. Conflicts and repeated assessments stay blocked.",
+        ttk.Label(frame, text="MRN groups these PDFs. Check the sticker on every source. Names and birth dates must agree. Conflicts and repeated assessments stay blocked. Answers a scan did not show clearly are filled in during review.",
                   style="Small.TLabel", wraplength=1040).grid(row=1, column=0, sticky="ew", pady=(6, 10))
         listing, tree = self._tree(frame, ("mrn", "name", "dob", "sources", "state"),
             ("Exact MRN", "Patient name", "Birth date", "PDFs", "Check"), (160, 245, 120, 65, 150), 4)
@@ -2658,7 +2662,11 @@ class DesktopApp:
             lines = [f'MRN {group.get("mrn", "")}',
                 " ".join(value for value in (group.get("firstName", ""), group.get("lastName", "")) if value),
                 f'Birth date {group.get("dob", "")}', "", "Sources:", *group.get("filenames", []),
-                "", "Recognized instruments:", *group.get("instruments", []), "", *group.get("issues", [])]
+                "", "Recognized instruments:", *group.get("instruments", [])]
+            if group.get("issues"):
+                lines += ["", "Blocked because:", *group["issues"]]
+            if group.get("reviewIssues"):
+                lines += ["", "To fill in or check during review:", *group["reviewIssues"]]
             text.configure(state="normal")
             text.delete("1.0", "end")
             text.insert("1.0", "\n".join(lines))
@@ -3566,8 +3574,11 @@ def main(argv=None):
     # Only the real app logs approvals; tests and verification runs never touch the lab log.
     app.session.review_log_path = review_log.log_path()
     app.settings_dir = redcap_setup.settings_dir()
+    threading.Thread(target=local_model.start, daemon=True).start()   # optional second reader for handwriting
+    threading.Thread(target=pipeline.warm_vision_reader, daemon=True).start()   # so the first page is not slow
     root.after(300, app.start_first_run)
     root.mainloop()
+    local_model.stop()
     return 0
 
 

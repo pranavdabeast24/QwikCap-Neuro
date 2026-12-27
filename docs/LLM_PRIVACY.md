@@ -1,8 +1,12 @@
 # Vision-model privacy design
 
-Status: **PLANNED; no LLM integration is implemented.** Reviewed 2026-11-13.
+Status (2026-12-26): **an optional local model is available for handwriting on camera pages.** It runs on the same
+computer and pages are not sent anywhere. See the [camera guide](CAMERA_CAPTURE.md#optional-second-reader-for-handwriting)
+and the [version log](VERSION_LOG.md). No cloud model is used.
 
-The current handoff is a native Tk application for local PDF/OCR extraction, custom region masks, human confirmation, and spreadsheet export. It has no LLM or cloud extraction feature. This note proposes requirements for a future handwriting/context assistant; it does not certify HIPAA compliance, authorize patient-data processing, select a provider, or change any model/runtime configuration.
+The rest of this page is the original design note from 2026-11-13, written before that model was added.
+
+The current handoff is a native Tk application for local PDF/OCR extraction, custom region masks, human confirmation, and spreadsheet export. At the time of this note it had no LLM or cloud extraction feature. This note proposes requirements for a future handwriting/context assistant; it does not certify HIPAA compliance, authorize patient-data processing, select a provider, or change any model/runtime configuration.
 
 ## Recommendation
 

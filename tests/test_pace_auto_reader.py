@@ -273,5 +273,78 @@ class PaceAutoReaderTests(unittest.TestCase):
                 self.assertTrue(auto.source_issues({**record, "sourceContext": malformed}))
 
 
+class ScannedPatientTests(unittest.TestCase):
+    """Pages read from pictures: uncertain answers go to review, uncertain patients stay blocked."""
+    FORM = "duke_neuroradiology_headache_questionnaire_patient"
+    TITLES = {1: ("Headache Questionnaire - Patient Self-Report", "1. Have you had headaches within the last 3 months?"),
+              2: ("Section 3 Character & Location of Headaches",), 3: ("Section 4 Position & Activity",), 4: ("Section 6 Medical History",)}
+
+    def page(self, number, *, mrn="00001234", name="EXAMPLE, ADA", dob="02/03/1980", texts=None, method="apple-vision"):
+        def line(text, x, y):
+            words, cursor = [], x
+            for token in text.split():
+                words.append({"text": token, "x": cursor, "y": y, "width": len(token) * .008, "height": .01})
+                cursor += (len(token) + 1) * .008
+            return {"text": text, "words": words, "x": x, "y": y, "width": cursor - x, "height": .01}
+        lines = [line(text, .6, y) for text, y in ((name, .04), (f"DOB {dob}" if dob else "", .055), (f"MRN {mrn}" if mrn else "", .07)) if text]
+        lines += [line(text, .05, .15 + i * .05) for i, text in enumerate(self.TITLES[number] if texts is None else texts)]
+        return {"page": number, "method": method, "lines": lines}
+
+    def test_forms_are_recognized_without_their_code_and_unread_answers_are_listed(self):
+        record = auto.extract([self.page(number) for number in (1, 2, 3, 4)])
+        context = record["sourceContext"]
+        self.assertEqual(context["blockingIssues"], [])
+        self.assertEqual([item["instrument"] for item in context["pageLayouts"]], [self.FORM] * 4)
+        self.assertEqual([start["page"] for start in context["instrumentStarts"]], [1])
+        expected = {name for name, field in auto._fields().items() if field["instrument"] == self.FORM and not name.endswith("_complete")}
+        self.assertLessEqual(expected, set(record["applicableFields"]))
+        self.assertEqual(set(context["unreadFields"]), {name for name in expected if not record["values"][name]} - set(context["unansweredFields"]) | set(context["unreadFields"]))
+        self.assertTrue(any("not read or left blank" in issue for issue in context["reviewIssues"]))
+        manifest = [{"firstPage": 1, "lastPage": 4}]
+        self.assertEqual(auto.bundle_issues(record, "NEW000001", manifest), [])
+
+    def test_an_unknown_page_goes_to_review_but_a_scan_with_no_form_is_blocked(self):
+        record = auto.extract([self.page(1), self.page(2, texts=("Shopping list",)), self.page(3)])
+        self.assertEqual(record["sourceContext"]["blockingIssues"], [])
+        self.assertTrue(any(issue.startswith("Page 2: No supported") for issue in record["sourceContext"]["reviewIssues"]))
+        self.assertEqual(auto.bundle_issues(record, "NEW000001", [{"firstPage": 1, "lastPage": 3}]), [])
+        record = auto.extract([self.page(1, texts=("Shopping list",))])
+        self.assertTrue(record["sourceContext"]["blockingIssues"])
+
+    def test_patient_conflicts_always_block_a_scan(self):
+        for change in ({"mrn": "00009999"}, {"dob": "02/03/1981"}, {"name": "ROMERO, KWAME"}):
+            with self.subTest(change=change):
+                record = auto.extract([self.page(1), self.page(2, **change)])
+                self.assertTrue(record["sourceContext"]["blockingIssues"])
+                self.assertTrue(auto.bundle_issues(record, "NEW000001", [{"firstPage": 1, "lastPage": 2}]))
+        self.assertTrue(auto.extract([self.page(1, mrn=""), self.page(2, mrn="")])["sourceContext"]["blockingIssues"])
+
+    def test_a_sticker_detail_not_read_or_one_letter_off_is_pointed_out(self):
+        record = auto.extract([self.page(1), self.page(2, mrn=""), self.page(3, name="EXAMPIE, ADA")])
+        self.assertEqual(record["sourceContext"]["blockingIssues"], [])
+        notes = " ".join(record["sourceContext"]["reviewIssues"])
+        self.assertIn("Page 2: The sticker MRN was not read", notes)
+        self.assertIn("EXAMPIE", notes)
+
+    def test_a_name_not_read_anywhere_is_entered_in_review_only_when_mrn_and_birth_date_are_known(self):
+        record = auto.extract([self.page(1, name="")])
+        self.assertEqual(record["sourceContext"]["blockingIssues"], [])
+        self.assertTrue(any("was not read on any page" in note for note in record["sourceContext"]["reviewIssues"]))
+        self.assertTrue(auto.extract([self.page(1, name="", dob="")])["sourceContext"]["blockingIssues"])
+
+    def test_a_letterhead_on_the_same_row_does_not_hide_the_sticker_name(self):
+        page = self.page(1)
+        letterhead = [{"text": text, "x": x, "y": .04, "width": .08, "height": .01} for text, x in (("Lakeside", .15), ("Neurology", .24))]
+        page["lines"][0]["words"] = letterhead + page["lines"][0]["words"]
+        page["lines"][0]["text"] = "Lakeside Neurology EXAMPLE, ADA"
+        record = auto.extract([page])
+        self.assertEqual([(item["lastName"], item["firstName"]) for item in record["sourceContext"]["identities"]], [("EXAMPLE", "ADA")])
+        self.assertEqual(record["sourceContext"]["blockingIssues"], [])
+
+    def test_pdfs_with_text_keep_their_strict_checks(self):
+        record = auto.extract([self.page(1, method="pdf-text")])
+        self.assertTrue(record["sourceContext"]["blockingIssues"])
+        self.assertEqual(record["sourceContext"]["reviewIssues"], [])
+
 if __name__ == "__main__":
     unittest.main()

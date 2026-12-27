@@ -15,7 +15,9 @@ All geometry is normalized to the page (0–1), like OCR words. Pure Pillow; no 
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import math
+import os
 import re
 from typing import Any
 
@@ -273,6 +275,9 @@ def _into_row(cleaned, words):
                height=max(w["y"] + w["height"] for w in row["words"]) - top)
 
 
+CROP_WORKERS = max(1, min(4, (os.cpu_count() or 2) // 2))
+
+
 def analyze(path, lines: list[dict[str, Any]], read_crop=None) -> dict[str, Any]:
     """``read_crop(left, top, right, bottom)`` OCRs a pixel crop and returns its text (optional)."""
     data, width, height = _binary(path)
@@ -315,9 +320,11 @@ def analyze(path, lines: list[dict[str, Any]], read_crop=None) -> dict[str, Any]
         ovals = _ellipses(_without_lines(rings, width, height), width, height)
         words_now = [word for line in cleaned for word in line["words"]]
         orphans, text_height = _orphans(data, width, height, words_now, boxes, ovals)
-        for left, top, right, bottom in orphans:
-            pad = max(2, int(text_height * .2))
-            text = " ".join(str(read_crop(left - pad, top - pad, right + pad, bottom + pad) or "").split())
+        pad = max(2, int(text_height * .2))
+        with ThreadPoolExecutor(CROP_WORKERS) as pool:   # results stay in page order
+            texts = list(pool.map(lambda blob: read_crop(blob[0] - pad, blob[1] - pad, blob[2] + pad, blob[3] + pad), orphans))
+        for (left, top, right, bottom), read in zip(orphans, texts):
+            text = " ".join(str(read or "").split())
             region = _region(left, top, right, bottom, width, height)
             if text in TICK_TEXT and _tick_shaped(data, width, (left, top, right, bottom), text_height):
                 marks.append({"text": "X", "font": "ocr-mark", **region})

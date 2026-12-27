@@ -8,6 +8,8 @@ from pathlib import Path
 import re
 import unicodedata
 
+import checkboxes
+import penmarks
 from field_catalog import load_catalog
 from pace_profile import profile_schema as pace_schema
 from clinic_narratives import extract_procedure, extract_radiology
@@ -174,7 +176,52 @@ def _rows_from_questions(page, anchors):
     return rows if centers == sorted(centers) and len(set(round(c, 3) for c in centers)) == len(rows) else None
 
 
+OCR_METHODS = {"tesseract", "apple-vision"}
+QUESTIONNAIRES = ("duke_neuroradiology_headache_questionnaire", "duke_neuroradiology_headache_questionnaire_patient")
+_SCAN_TITLES = (   # printed titles, as ``_key`` spells them
+    ("patient_records", ("patientregistrationform",)),
+    (QUESTIONNAIRES[0], ("headachehistory", "clinicianintake")),
+    (QUESTIONNAIRES[1], ("headachequestionnaire", "patientselfreport")),
+    ("hit6", ("hit6", "headacheimpacttest")),
+    ("csf_volume_provocation_form", ("csfvolumeprovocation", "procedurerecord")),
+)
+_SCAN_SECTIONS = (   # headings on the questionnaires' untitled pages, and the page they are printed on
+    ("characterlocationofheadaches", 2), ("positionactivity", 3), ("associatedsymptomspriorevaluation", 3),
+    ("medicalhistory", 4), ("medicationspriortreatments", 4),
+)
+_SCAN_QUESTIONS = (   # a tilted scan can lose a heading; two of these questions identify the page as well
+    ("wherearemyheadaches", 2), ("whereareyourheadaches", 2), ("qualityofheadache", 2), ("anypatterntotheheadache", 2),
+    ("ifbetterlyingdownhowmanyminutes", 3), ("ifbetterlyingdownhowlong", 3), ("whichnonheadachesymptoms", 3),
+    ("anyothermedicationsthatimproved", 4), ("anyothermedicationsthatworsened", 4), ("diagnosedwithpots", 4),
+)
+
+
+def scan_title(page):
+    """The form whose title is printed on a scanned page, when its small grey form code was not read."""
+    if page.get("method") not in OCR_METHODS:
+        return None
+    lines = [_key(line.get("text", "")) for line in page.get("lines", [])]
+    found = [name for name, parts in _SCAN_TITLES
+             if any(all(part in line for part in parts) for line in lines)]
+    return found[0] if len(found) == 1 else None
+
+
+def scan_questionnaire_page(page):
+    """Page number (2 to 4) of an untitled questionnaire page, from its printed headings or questions."""
+    if page.get("method") not in OCR_METHODS:
+        return None
+    lines = [_key(line.get("text", "")) for line in page.get("lines", [])]
+    headings = {number for heading, number in _SCAN_SECTIONS
+                if any(line.startswith("section") and heading in line for line in lines)}
+    if headings:
+        return next(iter(headings)) if len(headings) == 1 else None
+    asked = [number for question, number in _SCAN_QUESTIONS if any(question in line for line in lines)]
+    return asked[0] if len(asked) >= 2 and len(set(asked)) == 1 else None
+
+
 def _recognize(page):
+    if page.get("scanForm"):   # settled by pace_auto from the title, or from the patient's other pages
+        return page["scanForm"]["instrument"], page["scanForm"]["number"] == 1
     text = _text(page)
     codes = {code for code in FORM_INSTRUMENTS if re.search(r"\b" + re.escape(code) + r"\b", text)}
     local = re.search(r"\bPage\s+(\d+)\s+of\s+(\d+)\b", text, re.I)
@@ -307,7 +354,21 @@ class _Reader:
         if name not in _fields():
             return
         options = options or _fields()[name].get("choices", {})
-        matches = self.selected(page, region, options)
+        if "ringRegions" in page:   # a scan: note where the answer is, so its ring can be looked for up close
+            page["ringRegions"].append(dict(region))
+        if "closeRings" in page:
+            rings = [ring for ring in page["closeRings"] if _inside(ring, region)]
+            printed = {code: [aliases] if isinstance(aliases, str) else aliases for code, aliases in options.items()}
+            matches = []
+            for ring in rings:   # what is printed in the ring, by the close-up and by the first reading of the page
+                read = {penmarks.choose(text, printed) for text in (ring["text"], _read_words(_region_words(page, ring)))} - {None}
+                matches.append((read.pop() if len(read) == 1 else None, [ring]))
+            if any(value is None for value, _ in matches):
+                self.active.add(name)
+                self.issues.append(f"{name}: An answer is circled but could not be read. Choose it from the page.")
+                return
+        else:
+            matches = self.selected(page, region, options)
         if len({value for value, _ in matches}) == 1:
             self.put(name, matches[0][0], page, matches[0][1], "clinic-circled-choice")
         elif not matches:
@@ -343,13 +404,24 @@ class _Reader:
         if not start:
             return
         top = _box(start["words"])["y"]
+        scanned = page.get("method") in OCR_METHODS
+        if scanned:
+            # Small colons are often lost in a picture, and "Other" is also the name of an option:
+            # such a list ends at the next numbered question instead.
+            end = r"^\W*\d{2}[.,]? .*(?:\?|check all)|^Section \d" if end == r"^Other:" else end.replace(":", ":?")
         stop = next((line for line in page.get("lines", []) if re.search(end, normalized(line["text"]), re.I)
                      and _box(line.get("words", []))["y"] > top + .004), None)
-        if not stop:
+        if not stop and not (scanned and top > .5):   # the last list on a page runs to its foot
             return
-        bottom = _box(stop["words"])["y"]
+        bottom = _box(stop["words"])["y"] if stop else .985
         region = {"x": .04, "y": top, "width": .92, "height": max(0, bottom - top)}
+        if "boxRegions" in page:   # a scan: note where the list is, so its boxes can be looked at up close
+            page["boxRegions"][prefix] = dict(region, x=.01, width=.98)
         fields = {name: field for name, field in _fields().items() if name.startswith(prefix + "___")}
+        close = page.get("closeBoxes", {}).get(prefix)
+        if close:
+            self.close_boxes(page, close, fields, bottom)
+            return
         controls = [box for box in page.get("controls", []) if box.get("kind") == "square" and _inside(box, region)]
         matches = []
         for box in controls:
@@ -378,12 +450,62 @@ class _Reader:
             else:
                 self.blank(name, page, words, checkbox=True)
 
+    def close_boxes(self, page, boxes, fields, bottom):
+        """A checkbox list whose boxes were found on the full-detail picture (checkboxes.find)."""
+        labels, printed = [], []
+        for box in boxes:
+            right = min([other["x"] for other in boxes if other["x"] > box["x"] + .03
+                         and abs(other["y"] - box["y"]) < .014] or [.99])
+            below = min([other["y"] for other in boxes if abs(other["x"] - box["x"]) < .04
+                         and other["y"] > box["y"] + .008] or [bottom])
+            words = [w for w in _region_words(page, {"x": box["x"] + box["width"] * .6, "y": box["y"] - .005,
+                                                     "width": max(0, right - box["x"] - box["width"] * .6),
+                                                     "height": max(0, min(.05, below - box["y"] - .001))}) if w["text"] not in _MARKS]
+            middle = box["y"] + box["height"] / 2
+            if not any(abs(w["y"] + w["height"] / 2 - middle) < box["height"] * .8 for w in words):
+                words = []   # nothing printed beside it: part of a drawing, not an option
+            label = _key(re.sub(r"^\W*\d+[.)]?\s+", "", _read_words(words)))
+            # The last option, "other", runs into the "Other: ____" line printed under it.
+            labels.append("other" if re.match(r".?other(?:other|$)", label) else label)
+            printed.append(words)
+        options = {name: _key(re.sub(r"^\d+[.)]\s*", "", _OPTION_ALIASES.get(name, field["label"].split(" - ", 1)[-1])))
+                   for name, field in fields.items()}
+        names = checkboxes.match(labels, options)
+        any_marked = any(box["marked"] for box in boxes)
+        for box, name, words in zip(boxes, names, printed):
+            if name is None:
+                continue
+            if box["marked"] is None:
+                self.active.add(name)
+                self.issues.append(f"{name}: It is not clear whether this box is ticked. Check it on the page.")
+                continue
+            proof = [{"text": "X" if box["marked"] else "", **{key: box[key] for key in ("x", "y", "width", "height")}}, *words]
+            if box["marked"] or any_marked:
+                self.put(name, "1" if box["marked"] else "0", page, proof, "clinic-checkbox")
+            else:
+                self.blank(name, page, proof, checkbox=True)
+
     def text_field(self, name, page, region):
         if name not in _fields():
             return
         self.active.add(name)
         words = [word for word in _region_words(page, region, answers=True) if word["text"] not in _MARKS]
         value = _read_words(words)
+        if "answerRegions" in page:   # a scan: note where the answer is, so it can be read again up close
+            page["answerRegions"][name] = {"region": dict(region), "first": value}
+        again = page.get("handReads", {}).get(name)
+        if again and again.get("suggest"):
+            # One reader only: shown to the reviewer, never filled in. A clean first reading of text is kept.
+            if value and _fields()[name]["type"] not in {"date", "integer", "number"}:
+                self.issues.append(f"{name}: A second reading differs: \u201c{again['suggest']}\u201d. Check it against the page.")
+                self.put(name, value, page, words, "clinic-answer-region")
+                return
+            self.evidence[name] = {"text": "", "page": page["page"], "region": dict(region),
+                                   "method": page.get("method", "pdf-text"), "mapping": "clinic-answer-region-review"}
+            self.issues.append(f"{name}: Not certain. It may say \u201c{again['suggest']}\u201d. Enter it from the page.")
+            return
+        if again:
+            words, value = [again], again["text"]
         if not value:
             self.evidence[name] = {"text": "", "page": page["page"], "region": dict(region),
                                    "method": page.get("method", "pdf-text"), "mapping": "clinic-answer-region-review"}
@@ -412,6 +534,9 @@ class _Reader:
         boundaries = [_box(line["words"])["y"] for _, line, _ in positions]
         boundaries.extend(_box(line["words"])["y"] for line in page.get("lines", [])
                           if re.search(r"^(?:Section \d|Medication |Prior procedures|Patient signature|Clinician signature|HA-2)", normalized(line["text"])))
+        if page.get("method") in OCR_METHODS:   # on a scan any numbered question ends the one before it
+            boundaries.extend(_box(line["words"])["y"] for line in page.get("lines", [])
+                              if re.search(r"^\d{1,2}[.,]? [A-Z].*(?:\?|:|change|check all)", normalized(line["text"])))
         for base, line, kind in positions:
             name = base + suffix
             if name not in _fields():
@@ -469,6 +594,10 @@ class _Reader:
                 word = matches[0]
                 columns.append((base + suffix, word["x"] + word["width"] / 2))
         scanned = page.get("method") in {"tesseract", "apple-vision"}
+        boxes = page.get("dayBoxes") if scanned else None
+        if boxes:
+            self.scanned_days(page, columns, suffix, boxes)
+            return
         # On a scan there is no font to tell handwriting apart; in this answer row only answers are digits.
         answers = [word for word in _words(page) if (scanned or _ANSWER_FONT.search(word.get("font", "")))
                    and header_y + .015 < word["y"] < header_y + .08 and re.fullmatch(r"\d+", word["text"])]
@@ -476,6 +605,22 @@ class _Reader:
             candidates = [word for word in answers if abs(word["x"] + word["width"] / 2 - x) < .07]
             if len(candidates) == 1:
                 self.put(name, candidates[0]["text"], page, candidates, "clinic-table-column")
+
+    def scanned_days(self, page, columns, suffix, boxes):
+        """Numbers read box by box from the full-detail picture (number_boxes), checked against 28 days."""
+        numbers = {}
+        for name, _x in columns:
+            box = boxes.get(name.split("_", 1)[0])
+            if box and box["text"]:
+                numbers[name] = int(box["text"])
+                self.put(name, box["text"], page, [box], "clinic-table-column")
+            elif box:
+                self.active.add(name)
+                self.issues.append(f"{name}: There is a number in this box that could not be read. Enter it from the page.")
+        total = sum(numbers.values())
+        if len(numbers) == 4 and total != 28 or total > 28:
+            for name in numbers:
+                self.issues.append(f"{name}: The numbers read for the past 28 days add up to {total}, not 28. Check all four boxes.")
 
     def matrix(self, page, header, row_specs, codes, suffix):
         line = _find(page, header)
@@ -491,7 +636,21 @@ class _Reader:
             return
         rows = [(name, _find(page, pattern)) for name, pattern in row_specs]
         rows = [(name, row) for name, row in rows if row]
+        if "tickTables" in page:    # a scan: note the table, so its cells can be looked at up close
+            page["tickTables"].append((columns, [(name + suffix, _box(row["words"])) for name, row in rows]))
+        close = page.get("closeTicks", {})
         for name, row in rows:
+            cell = close.get(name + suffix)
+            if cell and name + suffix in _fields():
+                proof = [{"text": "X" if cell["code"] else "", **{key: cell[key] for key in ("x", "y", "width", "height")}}]
+                if cell["code"]:
+                    self.put(name + suffix, cell["code"], page, proof, "clinic-table-column")
+                elif cell["code"] == "":
+                    self.blank(name + suffix, page, row["words"])
+                else:
+                    self.active.add(name + suffix)
+                    self.issues.append(f"{name + suffix}: The marks in this table row are not clear. Choose the answer from the page.")
+                continue
             top = _box(row["words"])["y"]
             bottom = min([_box(other["words"])["y"] for _, other in rows
                           if _box(other["words"])["y"] > top + .006] or [top + .035])
@@ -694,9 +853,9 @@ _QUESTION_SPECS = (
     ("headache_laterality", r"^\d+\.\s*Is it localized to one side or both", "radio"),
     ("headache_other", r"^\d+\.\s*Quality of headache", "text"),
     ("headache_pattern_other", r"^\d+\.\s*Any pattern to the headache", "text"),
-    ("standing_up_time", r"^\d+\.\s*If better lying down: how many minutes", "text"),
-    ("lying_down_improve_time", r"^\d+\.\s*If better lying down: how long", "radio"),
-    ("lying_down_improve_qual", r"^\d+\.\s*If better lying down: how much better", "radio"),
+    ("standing_up_time", r"^\d+\.\s*If better lying down:? how many minutes", "text"),
+    ("lying_down_improve_time", r"^\d+\.\s*If better lying down:? how long", "radio"),
+    ("lying_down_improve_qual", r"^\d+\.\s*If better lying down:? how much better", "radio"),
     ("personal_connective_tissue", r"^\d+\.\s*(?:Personal history of connective tissue|Have you ever been diagnosed with a connective tissue)", "radio"),
     ("personal_ctdisorder", r"^\d+\.\s*(?:Personal history of connective tissue|Have you ever been diagnosed with a connective tissue)", "text"),
     ("family_connective_tissue", r"^\d+\.\s*(?:Family history of connective tissue|Has anyone in your family been diagnosed with one)", "radio"),
@@ -730,7 +889,9 @@ def extract(pages):
             reader.context["instrumentStarts"].append({"instrument": instrument, "page": page["page"]})
         if instrument in FORM_INSTRUMENTS.values():
             declaration = re.search(r"\bPage\s+(\d+)\s+of\s+(\d+)\b", text, re.I)
-            if declaration:
+            if page.get("scanForm"):
+                reader.declared_pages.setdefault(instrument, []).append((page["scanForm"]["number"], page["scanForm"]["count"]))
+            elif declaration:
                 reader.declared_pages.setdefault(instrument, []).append((int(declaration[1]), int(declaration[2])))
         identity, identity_issues = _identity(page, instrument == "patient_records")
         reader.context["blockingIssues"].extend(f"Page {page['page']}: {issue}" for issue in identity_issues)

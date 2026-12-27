@@ -188,6 +188,21 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
         }
     }
 
+    /// The largest picture the camera streams at 5 frames a second or more (slower formats,
+    /// such as uncompressed 8 MP at 1 fps, make the live preview unusable); ties go to the
+    /// faster format. Nil when the camera reports no formats.
+    private func largestFormat(_ device: AVCaptureDevice) -> AVCaptureDevice.Format? {
+        func area(_ format: AVCaptureDevice.Format) -> Int {
+            let size = CMVideoFormatDescriptionGetDimensions(format.formatDescription)
+            return Int(size.width) * Int(size.height)
+        }
+        func fps(_ format: AVCaptureDevice.Format) -> Double {
+            format.videoSupportedFrameRateRanges.map { $0.maxFrameRate }.max() ?? 0
+        }
+        let usable = device.formats.filter { fps($0) >= 5 }
+        return usable.max { (area($0), fps($0)) < (area($1), fps($1)) }
+    }
+
     private func start(_ identifier: String, previewWidth width: CGFloat) {
         stopSession()
         guard let device = videoDevices().first(where: { $0.uniqueID == identifier }) else {
@@ -201,7 +216,8 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
         }
         let session = AVCaptureSession()
         session.beginConfiguration()
-        if session.canSetSessionPreset(.photo) {
+        let format = deviceKind(device) == "external" ? largestFormat(device) : nil
+        if format == nil, session.canSetSessionPreset(.photo) {
             session.sessionPreset = .photo
         }
         let photo = AVCapturePhotoOutput()
@@ -209,6 +225,7 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
         video.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
         video.alwaysDiscardsLateVideoFrames = true
         video.setSampleBufferDelegate(self, queue: frames)
+        var locked = false
         do {
             let input = try AVCaptureDeviceInput(device: device)
             guard session.canAddInput(input), session.canAddOutput(photo), session.canAddOutput(video) else {
@@ -217,13 +234,22 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
             session.addInput(input)
             session.addOutput(photo)
             session.addOutput(video)
+            if let format = format {
+                // The .photo preset gives USB (UVC) document cameras only 1920x1080, so pick
+                // the camera's largest picture directly (the IPEVO V4K offers 3264x2448).
+                // macOS has no input-priority preset, so the session would reapply its preset
+                // (1920x1080 on UVC cameras) unless the device stays locked until the session is running.
+                try device.lockForConfiguration()
+                locked = true
+                device.activeFormat = format
+            }
         } catch {
+            if locked { device.unlockForConfiguration() }
             session.commitConfiguration()
             fail("start", "The camera could not be opened. Close other apps that use it and try again.")
             return
         }
         session.commitConfiguration()
-        let videoSize = CMVideoFormatDescriptionGetDimensions(device.activeFormat.formatDescription)
         if #available(macOS 13.0, *) {
             // Ask for the camera's largest still photo, not its video size.
             let sizes = device.activeFormat.supportedMaxPhotoDimensions
@@ -240,6 +266,8 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
         self.session = session
         photoOutput = photo
         session.startRunning()
+        if locked { device.unlockForConfiguration() }
+        let videoSize = CMVideoFormatDescriptionGetDimensions(device.activeFormat.formatDescription)
         var started: [String: Any] = [
             "event": "started",
             "device": identifier,

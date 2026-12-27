@@ -79,16 +79,14 @@ headache questionnaires, HIT-6, CSF form, imaging reports), in any order, and no
    On a Mac, the first time, macOS asks to allow camera access for QwikCap, or for Terminal when running
    from source. On Windows, camera access is the Settings switch above.
 2. Pick the camera. An iPhone on a cable is chosen first, then a USB document camera. Both work the same way.
-3. Place a page. A green outline shows the page QwikCap sees. Hold still: with **Capture automatically
-   when the page is still** turned on, the page is taken about a second after it stops moving.
-   Or press **Space** (**Capture page**).
+3. Place a page. A green outline shows the page QwikCap sees. Press **Space** (**Capture page**) to take it.
+   Nothing is captured until you press it.
 4. Each page is read on the computer at once: which form, which page of it, and the MRN on the sticker.
    **Captured pages** lists the patient's pages sorted by form and page number, whatever order they
    came in. The heading shows the patient number and the last four digits of the MRN.
-5. Swap in the next page. The camera takes a new picture only after the page is lifted or moved, so a
-   page left lying there, a hand passing over it, or a light change is not taken twice. If the same page
-   of the same form is taken again anyway, it is not added. To retake a page on purpose, press **Space**:
-   the new copy replaces the old one.
+5. Swap in the next page. To retake a page, press **Space** again: the new copy replaces the old one when its
+   MRN matches this patient. If the MRN was not read, the page is not added, because it may be the next
+   patient's copy: press **Next patient**, or remove the old page first and capture it again.
 6. **Next patient** happens by itself when a page shows a different MRN (unless the name and birth date
    match, which means the MRN was misread). The finished patient is sent for reading in the background.
    When the next patient's sticker cannot be read, press **Next patient** or **Return** yourself.
@@ -97,16 +95,44 @@ headache questionnaires, HIT-6, CSF form, imaging reports), in any order, and no
    to the patient just finished.
 7. Check the **Check** column. "Form not recognized", "MRN not read" or "MRN differs from this patient"
    means look at that page; **Remove page** takes it out. **Rotate ↻** fixes a sideways camera.
-8. Choose **Close** when you are done. If the last patient has pages, QwikCap asks whether to send them.
-9. **Check patient groups** opens after scanning (it does not interrupt you while the camera window is
-   open). Confirm each patient's sticker and pages there, then review and export as with PDFs.
+8. Choose **Done scanning** after the last page. The last patient is sent, the camera closes, and every
+   scanned patient is loaded. (**Close** also stops the camera, but first asks whether to send or discard
+   the last patient's pages.)
+9. **Check patient groups** opens once the pages have been read (it does not interrupt you while the
+   camera window is open). Confirm each patient's sticker and pages there, then review and export as with PDFs.
 
 A foot pedal or a one-button USB keypad that types **Space** or **Return** can capture pages or start
 the next patient hands-free. Use a wired one: wireless pedals use Bluetooth.
 
 **Known limit (v1 reader):** the PACE automatic reader checks printed answer options and page layouts
-against the text of digital PDFs. On photographed or scanned pages it often cannot, so those patient
-groups show as **Blocked** in **Check patient groups** even when every page was captured correctly.
+against the text of digital PDFs. On photographed or scanned pages it often cannot. Those answers are
+left blank and listed under **To fill in or check during review**, and each one must be entered or
+confirmed blank before the patient can be approved. A group is **Blocked** only when the patient is in
+doubt (a missing MRN, or stickers that disagree), when no form was recognized, or when the same form
+appears twice.
+
+The four "past 28 days" boxes are read one by one from the full-detail picture. If the numbers do not
+add up to 28, all four are pointed out for review.
+
+Checkboxes are found on the full-detail picture and judged by the ink inside them. A box that is neither
+clearly ticked nor clearly empty, or whose printed label cannot be matched, is left for review.
+
+Before reading, each photographed page is levelled along its own printed lines, so table rows stay together.
+Ticks in tables and rings around printed answers are then looked for on the full-detail picture. A row with
+unclear marks, or a ring whose answer cannot be read, is left for review.
+
+### Optional second reader for handwriting
+
+A small language model on this computer (Qwen3-VL 4B, run by llama.cpp) can check handwritten sentences,
+dates and numbers. It is asked only where there is pen writing; it never reads empty answers, checkboxes,
+circled choices, or the patient's name, birth date and MRN. Nothing is sent over the internet. An answer is filled in only when the ordinary text
+recognition sees the same writing in the same place, and dates and numbers must match exactly. Otherwise the
+model's reading is shown as a suggestion under the page, and the reviewer decides.
+
+Set it up once per computer (about 5 GB): run `tools/setup-handwriting-windows.bat` on Windows or
+`tools/setup-handwriting-mac.command` on a Mac, then open QwikCap again. To remove it, delete the
+`handwriting` folder in QwikCap's settings folder (`%LOCALAPPDATA%\QwikCap` or
+`~/Library/Application Support/QwikCap`).
 
 ## Sharpness and distance
 

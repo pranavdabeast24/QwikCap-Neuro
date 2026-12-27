@@ -450,7 +450,7 @@ class DesktopSession:
             mrns = {identity.get("mrn", "") for identity in identities if identity.get("mrn")}
             key = next(iter(mrns)) if len(mrns) == 1 else "unresolved-" + record["id"]
             group = grouped.setdefault(key, {"id": uuid.uuid4().hex, "mrn": next(iter(mrns)) if len(mrns) == 1 else "",
-                "firstName": "", "lastName": "", "dob": "", "filenames": [], "instruments": [], "issues": [], "sourceCount": 0, "sources": []})
+                "firstName": "", "lastName": "", "dob": "", "filenames": [], "instruments": [], "issues": [], "reviewIssues": [], "sourceCount": 0, "sources": []})
             group["filenames"].append(record["filename"])
             group["sourceCount"] += 1
             group["sources"].append({"id": record["id"], "filename": record["filename"],
@@ -459,19 +459,21 @@ class DesktopSession:
         for group in grouped.values():
             records = [record for record in workspace.records if record["id"] in {source["id"] for source in group["sources"]}]
             identities = [identity for record in records for identity in record.get("sourceContext", {}).get("identities", [])]
-            context = {"sourceContext": {"identities": identities}}
+            scanned = all(record.get("sourceContext", {}).get("scanned") is True for record in records)
+            context = {"sourceContext": {"identities": identities, "scanned": scanned}}
             group["issues"].extend(pace_auto.identity_issues(context))
             for key, label in (("firstName", "first name"), ("lastName", "last name"), ("dob", "birth date")):
                 values = {" ".join(identity.get(key, "").split()).casefold() for identity in identities if identity.get(key)}
                 if len(values) == 1:
                     group[key] = next(identity[key] for identity in identities if identity.get(key))
-                elif len(values) > 1:
+                elif len(values) > 1 and not pace_auto._tolerated_identity(context["sourceContext"], identities, key):
                     group["issues"].append(f"The same MRN has conflicting patient {label} values.")
             starts = []
             source_ids = set()
             for record in records:
                 ctx = record.get("sourceContext", {})
                 group["issues"].extend(ctx.get("blockingIssues", []))
+                group["reviewIssues"].extend(ctx.get("reviewIssues", []))
                 starts.extend(start["instrument"] for start in ctx.get("instrumentStarts", []))
                 source_ids.update(ctx.get("recordIds", []))
             if len(starts) != len(set(starts)):
@@ -485,7 +487,10 @@ class DesktopSession:
             if sum(len(record["pages"]) for record in records) >= MAX_PAGES:
                 group["issues"].append("A patient supports at most 31 source pages plus its review cover.")
             group["instruments"] = list(dict.fromkeys(starts))
+            if scanned:
+                group["reviewIssues"].extend(pace_auto.identity_notes(context))
             group["issues"] = list(dict.fromkeys(group["issues"]))
+            group["reviewIssues"] = list(dict.fromkeys(group["reviewIssues"]))
         return list(grouped.values())
 
     def import_pace_documents(self, paths, merge=False):

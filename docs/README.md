@@ -5,6 +5,7 @@ Start with the guide for your task.
 | You want to | Open |
 | --- | --- |
 | See the v1 scope and remaining work | [Prototype status](V1_PROTOTYPE.md) |
+| See what changed, or go back to an earlier version | [Version log](VERSION_LOG.md) |
 | Install on Windows | [Windows guide](WINDOWS.md) |
 | Try one sample patient | [Clinic walkthrough](SIH_CLINIC_WORKFLOW.md) |
 | Find every sample group | [Test patients](TEST_PATIENTS.md) |

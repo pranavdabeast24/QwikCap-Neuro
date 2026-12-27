@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+from difflib import SequenceMatcher
 from functools import lru_cache
 import json
 import math
@@ -116,7 +117,36 @@ def _recognize(page, previous=None):
     return None, None, False
 
 
+def scan_forms(pages):
+    """Recognize scanned pages whose printed form code could not be read.
+
+    The small grey code at the foot of a clinic form is easily lost in a camera picture. The large
+    printed title identifies the form just as surely. The questionnaire's later pages carry no title,
+    only section headings shared by its clinician and patient versions, so those are settled only when
+    every titled or coded questionnaire page in the same source is one version. Never applied to
+    PDFs with text, where a missing code means a form this reader does not know.
+    """
+    result, versions = [], set()
+    for page in pages:
+        instrument, layout, _start = _recognize(page)
+        if instrument is None and (title := clinic.scan_title(page)):
+            count = 4 if title in clinic.QUESTIONNAIRES else 1
+            page = {**page, "scanForm": {"instrument": title, "number": 1, "count": count}}
+            instrument, layout = title, "clinic"
+        if layout == "clinic" and instrument in clinic.QUESTIONNAIRES:
+            versions.add(instrument)
+        result.append((page, instrument))
+    if len(versions) != 1:
+        return [page for page, _ in result]
+    version = next(iter(versions))
+    return [{**page, "scanForm": {"instrument": version, "number": number, "count": 4}}
+            if instrument is None and (number := clinic.scan_questionnaire_page(page)) else page
+            for page, instrument in result]
+
+
 def _page_declaration(page):
+    if page.get("scanForm"):
+        return page["scanForm"]["number"], page["scanForm"]["count"]
     declarations = re.findall(r"\bPage\s+(\d+)\s+of\s+(\d+)\b", _text(page), re.I)
     if len(set(declarations)) == 1:
         number, count = map(int, declarations[0])
@@ -164,9 +194,17 @@ def _identity(page, registration=False):
             if len(parts) >= 2:
                 names.append((" ".join(parts[:-1]), parts[-1]))
         else:
+            words = line.get("words")
+            if words and page.get("method") == "apple-vision":
+                # On a picture, the letterhead can share a row with the sticker. Keep the words above "DOB".
+                edges = [clinic._dob_box(dob_line) for dob_line in dob_lines]
+                edge = next((box["x"] for box in edges if 0 < box["y"] - clinic._box(words)["y"] < .055), None)
+                on_sticker = [word for word in words if edge is not None and word["x"] >= edge - .035]
+                if on_sticker and len(on_sticker) < len(words):
+                    words, literal = on_sticker, pace.normalized(" ".join(word["text"] for word in on_sticker))
             name = re.fullmatch(r"(?:Patient\s*:?\s*)?([^,]+),\s*([^,]+)", literal, re.I)
-            if name and line.get("words") and all(part[0].isalpha() and all(char.isalpha() or char in " .’'-" for char in part) for part in name.groups()):
-                box = clinic._box(line["words"])
+            if name and words and all(part[0].isalpha() and all(char.isalpha() or char in " .’'-" for char in part) for part in name.groups()):
+                box = clinic._box(words)
                 if any(0 < clinic._dob_box(dob_line)["y"] - box["y"] < .055 and abs(clinic._dob_box(dob_line)["x"] - box["x"]) < .035 for dob_line in dob_lines):
                     names.append((pace.normalized(name[2]), pace.normalized(name[1])))
     if identity["firstName"] and identity["lastName"]:
@@ -203,9 +241,11 @@ def extract(pages):
         current = preferred.get(page["page"])
         if current is None or page.get("method") == "pdf-text":
             preferred[page["page"]] = page
-    ordered = [preferred[number] for number in sorted(preferred)]
+    ordered = scan_forms([preferred[number] for number in sorted(preferred)])
+    preferred = {page["page"]: page for page in ordered}
+    scanned = {page["page"] for page in ordered if page.get("method") in clinic.OCR_METHODS}
     context = {"profile": PROFILE, "recordIds": [], "identities": [], "instruments": [], "instrumentStarts": [],
-               "unansweredFields": [], "blockingIssues": [], "pageLayouts": []}
+               "unansweredFields": [], "blockingIssues": [], "reviewIssues": [], "unreadFields": [], "unrecognizedPages": [], "pageLayouts": []}
     groups, previous, offset = {"clinic": [], "pace": [], "neu-hit6": []}, None, 0
     previous_declaration, previous_identity = None, None
     for page in ordered:
@@ -225,10 +265,16 @@ def extract(pages):
         context["blockingIssues"].extend(f"Page {page['page']}: {problem}" for problem in problems)
         if not instrument:
             context["blockingIssues"].append(f"Page {page['page']}: No supported PACE instrument layout was recognized.")
+            if page["page"] in scanned:
+                context["unrecognizedPages"].append(page["page"])
             previous = None
             previous_declaration, previous_identity = None, None
             continue
-        if start or previous != (instrument, layout):
+        if (not start and previous != (instrument, layout) and page["page"] in scanned and declaration is not None
+                and declaration[0] > 1 and instrument in context["instruments"]):
+            # A later page of a form already started, scanned after a page that could not be recognized.
+            offset = declaration[0] - 1
+        elif start or previous != (instrument, layout):
             offset = 0
             context["instrumentStarts"].append({"instrument": instrument, "page": page["page"]})
         else:
@@ -328,12 +374,119 @@ def extract(pages):
         else:
             values[name] = ""
     context["unansweredFields"] = sorted(set(context["unansweredFields"]) - {name for name, value in values.items() if value})
+    if scanned and context["instruments"] and all(identity["page"] in scanned for identity in context["identities"]):
+        # What a scan could not show clearly is for the reviewer to read, not a reason to refuse the patient.
+        context["reviewIssues"] = [issue for issue in dict.fromkeys(context["blockingIssues"]) if _REVIEWABLE.search(issue)]
+        context["blockingIssues"] = [issue for issue in context["blockingIssues"] if not _REVIEWABLE.search(issue)]
+        context["scanned"] = True
+        notes = _list_unread(context, values, active, evidence)
+        # The count of unread answers already covers questions listed one by one.
+        context["reviewIssues"] = [issue for issue in context["reviewIssues"] if issue.split(":")[0] not in context["unreadFields"]] + notes
     context["blockingIssues"] = list(dict.fromkeys(context["blockingIssues"]))
     record = {"values": values, "evidence": evidence, "issues": issues, "applicableFields": sorted(active), "sourceContext": context}
     identity_problems = identity_issues(record)
     context["blockingIssues"] = list(dict.fromkeys(context["blockingIssues"] + identity_problems))
-    record["issues"] = list(dict.fromkeys(issues + context["blockingIssues"]))
+    context["reviewIssues"] = list(dict.fromkeys(context["reviewIssues"] + identity_notes(record)))
+    record["issues"] = list(dict.fromkeys(issues + context["blockingIssues"] + context["reviewIssues"]))
     return record
+
+
+# Issues about reading one answer or one page of a scan. Everything else (above all, anything about
+# who the patient is, or an assessment that appears twice) keeps blocking.
+_REVIEWABLE = re.compile(
+    r"^(?!mrn\b|patient_|record_id\b)[a-z0-9_]+: (?:Printed radio options are missing or ambiguous"
+    r"|The printed question label is missing or changed|A row-aligned mark lies outside"
+    r"|Repeated (?:clinic )?source (?:values|answers) conflict"
+    r"|Printed page numbers are incomplete, repeated or out of order)"
+    r"|^HIT-6 (?:frequency headers|must contain all six)"
+    r"|^Page \d+: No supported PACE instrument layout was recognized\.")
+
+
+# These forms print the same questions on every copy, so a question missing from a scan was not read.
+_FIXED_FORMS = {
+    "patient_records": "Registration form", "hit6": "HIT-6",
+    "duke_neuroradiology_headache_questionnaire": "Headache questionnaire (clinician)",
+    "duke_neuroradiology_headache_questionnaire_patient": "Headache questionnaire (patient)",
+}
+
+
+def _list_unread(context, values, active, evidence):
+    """List every printed question that a scan left without an answer, so none is missed silently.
+
+    Each one becomes a blank the reviewer must fill in or confirm before approval.
+    """
+    notes, page_of = [], {start["instrument"]: start["page"] for start in reversed(context["instrumentStarts"])}
+    for instrument in context["instruments"]:
+        if instrument not in _FIXED_FORMS:
+            notes.append(f"{instrument}: Only the answers that could be read are listed. Compare the whole page and add anything missing.")
+            continue
+        unread = []
+        for name, field in _fields().items():
+            if field["instrument"] != instrument or name.endswith("_complete") or name in IDENTITY_FIELDS or name == "record_id":
+                continue
+            if values[name] or name in context["unansweredFields"]:
+                continue
+            active.add(name)
+            unread.append(name)
+            if field.get("required") and field["type"] == "choice":
+                # Lets the reviewer confirm that the paper itself is blank. It is never assumed.
+                evidence[name] = {"text": "", "page": page_of.get(instrument, 1), "region": {"x": 0.0, "y": 0.0, "width": 1.0, "height": 1.0},
+                                  "method": "scan", "mapping": "clinic-unmarked-radio"}
+                context["unansweredFields"].append(name)
+        if unread:
+            context["unreadFields"].extend(unread)
+            count = len(unread)
+            notes.append(f"{_FIXED_FORMS[instrument]}: {count} answer{'s were' if count != 1 else ' was'} not read or left blank. "
+                         "Fill them in from the page during review.")
+    return notes
+
+
+def _scanned_identities(context, identities):
+    return context.get("scanned") is True and bool(identities) and all(isinstance(item, dict) for item in identities)
+
+
+def _similar_names(values):
+    """Spellings of one name that differ by about a letter, as a misread sticker does."""
+    values = sorted(values)
+    return all(SequenceMatcher(None, values[0], value).ratio() >= .8 for value in values[1:])
+
+
+def _tolerated_identity(context, identities, key):
+    """A sticker detail a scan did not show on every page, while the pages still agree on the patient.
+
+    An MRN or birth date that was read must match everywhere. A name may differ by a misread letter
+    only when both of those were read and agree.
+    """
+    if not _scanned_identities(context, identities):
+        return False
+    observed = {name: {item.get(name, "").casefold() for item in identities if item.get(name, "").strip()}
+                for name in ("mrn", "dob", key)}
+    if len(observed["mrn"]) != 1 or len(observed["dob"]) > 1:
+        return False
+    if not observed[key]:   # not read anywhere: the reviewer types it in, if the MRN and birth date identify the patient
+        return key in ("firstName", "lastName") and len(observed["dob"]) == 1
+    return len(observed[key]) == 1 or (key in ("firstName", "lastName") and len(observed["dob"]) == 1 and _similar_names(observed[key]))
+
+
+def identity_notes(record):
+    """What the operator must compare by eye on the stickers of a scanned patient."""
+    context = record.get("sourceContext", {})
+    identities = context.get("identities", [])
+    notes = []
+    if not _scanned_identities(context, identities):
+        return notes
+    for key, label in (("mrn", "MRN"), ("firstName", "first name"), ("lastName", "last name"), ("dob", "birth date")):
+        missing = [str(item["page"]) for item in identities if not item.get(key, "").strip()]
+        if not _tolerated_identity(context, identities, key):
+            continue
+        if len(missing) == len(identities):
+            notes.append(f"The sticker {label} was not read on any page. Enter it from the sticker during review.")
+        elif missing:
+            notes.append(f"Page {', '.join(missing)}: The sticker {label} was not read. Compare it with the other pages.")
+        observed = sorted({item[key] for item in identities if item.get(key, "").strip()})
+        if len({value.casefold() for value in observed}) > 1:
+            notes.append(f"The sticker {label} was read as {' and '.join(observed)}. Check the stickers and correct it in review.")
+    return notes
 
 
 def identity_issues(record):
@@ -347,7 +500,7 @@ def identity_issues(record):
     for key, label in (("mrn", "MRN"), ("firstName", "first name"), ("lastName", "last name"), ("dob", "birth date")):
         valid = all(isinstance(identity, dict) and isinstance(identity.get(key), str) and identity[key].strip() for identity in identities)
         observed = {identity[key] if key == "mrn" else identity[key].casefold() for identity in identities if isinstance(identity, dict) and isinstance(identity.get(key), str) and identity[key].strip()}
-        if not valid or len(observed) != 1:
+        if (not valid or len(observed) != 1) and not _tolerated_identity(context, identities, key):
             issues.append(f"Source patient {label} is missing or conflicting. Check every sticker.")
     if any(isinstance(identity, dict) and identity.get("dob") and clinic._iso(identity["dob"]) != identity["dob"] for identity in identities):
         issues.append("Source patient birth date is invalid. Check every sticker.")
@@ -370,6 +523,14 @@ def _instrument_issues(context):
             or any(type(start.get("page")) is not int or not 1 <= start["page"] <= MAX_PAGES for start in starts)):
         return ["PACE source instrument metadata is invalid."]
     return ["Repeated instrument assessments cannot share one patient row. Keep each assessment separate."] if len(names) != len(set(names)) else []
+
+
+def _accepted_pages(context):
+    """Scanned pages with no recognized form. Their answers are typed in by the reviewer."""
+    pages = context.get("unrecognizedPages", [])
+    if context.get("scanned") is not True or not isinstance(pages, list):
+        return set()
+    return {page for page in pages if type(page) is int}
 
 
 def source_issues(record, values=None):
@@ -397,7 +558,7 @@ def source_issues(record, values=None):
             or set(source_ids) != {identity["recordId"] for identity in identities if isinstance(identity, dict) and isinstance(identity.get("recordId"), str) and identity["recordId"]}):
         issues.append("PACE source instrument or study ID metadata is invalid.")
     if (not isinstance(layouts, list) or not layouts or any(not isinstance(page, dict) or type(page.get("page")) is not int for page in layouts)
-            or {page.get("page") for page in layouts if isinstance(page, dict)} != {identity.get("page") for identity in identities if isinstance(identity, dict)}):
+            or {page.get("page") for page in layouts if isinstance(page, dict)} | _accepted_pages(context) != {identity.get("page") for identity in identities if isinstance(identity, dict)}):
         issues.append("Every source page needs a recognized instrument layout and patient identity.")
     if record.get("paceIdentityConfirmed") is not True:
         issues.append("Check every patient sticker and explicitly confirm the proposed source group before approval.")
@@ -421,10 +582,11 @@ def bundle_issues(record, record_id, manifest):
         identities = [identity for identity in context.get("identities", []) if source["firstPage"] <= identity.get("page", 0) <= source["lastPage"]]
         issues.extend(identity_issues({"sourceContext": {**context, "identities": identities}}))
         starts = [start for start in context.get("instrumentStarts", []) if start.get("page") == source["firstPage"]]
-        if len(starts) != 1:
+        accepted = _accepted_pages(context)
+        if len(starts) != 1 and source["firstPage"] not in accepted:
             issues.append("Every original PDF must start with one recognized instrument. Check its source pages.")
         expected = set(range(source["firstPage"], source["lastPage"] + 1))
-        recognized = {page.get("page") for page in context.get("pageLayouts", []) if isinstance(page, dict)}
+        recognized = accepted | {page.get("page") for page in context.get("pageLayouts", []) if isinstance(page, dict)}
         identified = {identity.get("page") for identity in identities}
         if not expected <= recognized or not expected <= identified:
             issues.append("Every original source page needs a recognized instrument layout and patient identity.")

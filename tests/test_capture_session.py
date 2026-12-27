@@ -5,6 +5,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import capture_session
 from capture_session import PageInfo, PatientBatch, UNKNOWN, info_from_lines, masked_mrn
 
 Q = "duke_neuroradiology_headache_questionnaire_patient"
@@ -198,6 +199,48 @@ class PatientBatchTests(unittest.TestCase):
         self.assertEqual(batch.current.entries[0].order, 1)
         self.assertEqual([entry.page.name for entry in batch.current.ordered()], ["q1_retake", "unrecognized", "q2"])
 
+
+class ScannedFormTests(unittest.TestCase):
+    PATIENT = "duke_neuroradiology_headache_questionnaire_patient"
+
+    @staticmethod
+    def lines(*texts):
+        return [{"text": text, "words": [{"text": text, "x": .1, "y": .1 + i * .03, "width": .5, "height": .01}],
+                 "x": .1, "y": .1 + i * .03, "width": .5, "height": .01} for i, text in enumerate(texts)]
+
+    def test_a_title_identifies_a_page_whose_form_code_was_not_read(self):
+        info = capture_session.info_from_lines(self.lines("Headache Questionnaire - Patient Self-Report", "Section 1 Onset of Headaches"))
+        self.assertEqual((info.form, info.first, info.number, info.count), (self.PATIENT, True, 1, 4))
+
+    def test_an_untitled_page_takes_the_form_of_the_patients_questionnaire_only(self):
+        later = capture_session.info_from_lines(self.lines("Section 4 Position & Activity", "Section 5 Associated Symptoms & Prior Evaluation"))
+        self.assertIsNone(later.form)
+        self.assertEqual(later.later_page, 3)
+        batch = capture_session.PatientBatch()
+        batch.add(object(), later, manual=True)
+        self.assertIsNone(batch.current.entries[0].info.form)
+        batch = capture_session.PatientBatch()
+        batch.add(object(), capture_session.PageInfo(self.PATIENT, True, 1, 4, "00123456"), manual=True)
+        batch.add(object(), later, manual=True)
+        self.assertEqual(batch.current.entries[1].info.key, (self.PATIENT, 3))
+
+    def test_a_copy_with_an_unread_mrn_never_replaces_a_page_taken_by_hand(self):
+        batch = capture_session.PatientBatch()
+        first = object()
+        batch.add(first, capture_session.PageInfo("hit6", True, 1, 1, "00123456"), manual=True)
+        outcome = batch.add(object(), capture_session.PageInfo("hit6", True, 1, 1, ""), manual=True)
+        self.assertEqual(outcome.kind, "repeat")
+        self.assertIs(batch.current.entries[0].page, first)
+        batch.next_patient()
+        self.assertEqual(len(batch.current.entries), 1)   # the refused page starts the next patient
+
+    def test_the_turn_that_puts_a_page_upright_follows_its_reading_direction(self):
+        def line(*centers):
+            return {"words": [{"text": "w", "x": x - .01, "y": y - .01, "width": .02, "height": .02} for x, y in centers]}
+        right, left = line((.2, .5), (.5, .5), (.8, .5)), line((.8, .5), (.5, .5), (.2, .5))
+        down, up = line((.5, .2), (.5, .5), (.5, .8)), line((.5, .8), (.5, .5), (.5, .2))
+        for lines, turn in (([right], 0), ([left], 180), ([down], 270), ([up], 90), ([right, down], 0), ([], 0)):
+            self.assertEqual(capture_session.page_turn(lines, 1000, 1000), turn)
 
 if __name__ == "__main__":
     unittest.main()
