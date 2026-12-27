@@ -85,8 +85,9 @@ The tag `camera-2.1` still has the iPhone option.
 Commit `c535d17`. Build result on Windows: 541 tests run, none failed; fewer than before because the iPhone tests are gone.
 ([Installer build](https://github.com/pranavdabeast24/QwikCap-Neuro/actions/runs/52069863687),
 [portable build](https://github.com/pranavdabeast24/QwikCap-Neuro/actions/runs/52069866180)). Not yet tried with a camera.
-On GitHub's Mac, one test of the Windows camera helper fails (`test_an_unplugged_camera_is_reported_and_released`),
-so GitHub does not produce a Mac download. It passes on Windows. The Mac app was built locally.
+Commit `00c9642` gives one camera test more time on slow build computers; the app itself is unchanged. With it, all
+tests pass on GitHub's Mac (541 run, 13 skipped) and Windows (541 run, 10 skipped), and GitHub makes both downloads.
+([Build](https://github.com/pranavdabeast24/QwikCap-Neuro/actions/runs/52077155704))
 
 These earlier commits do not change how the app works. They were needed to build it for Windows:
 
