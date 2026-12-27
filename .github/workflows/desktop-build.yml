@@ -87,6 +87,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist/release | Out-Null
+          Copy-Item tools/setup-handwriting-windows.bat, tools/setup-handwriting-windows.ps1 dist/desktop/QwikCap
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) {
             choco install innosetup --version 6.7.4 --no-progress -y

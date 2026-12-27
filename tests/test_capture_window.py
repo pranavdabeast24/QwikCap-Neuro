@@ -159,7 +159,7 @@ class CaptureWindowTests(unittest.TestCase):
         self.hold_still(1)
         self.assertTrue(pump(self.root, lambda: len(self.window.pages) == 1 and not self.window.capturing))
         self.assertFalse(self.helper.photos[0].exists())   # photo deleted once the page is prepared
-        self.assertEqual(self.window.pages[0].image.size, (1700, 2200))
+        self.assertEqual(self.window.pages[0].image.size, (2380, 3080))   # letter paper at 280 dots per inch
         self.assertIn("Page 1 captured", self.window.status.get())
         self.hold_still(10)                                  # the same page stays put: no second capture
         self.assertEqual(len(self.window.pages), 1)
@@ -209,7 +209,7 @@ class CaptureWindowTests(unittest.TestCase):
         self.assertEqual(self.window.pages, [])
         self.window.rotate()
         self.capture_now()
-        self.assertEqual(self.window.pages[0].image.size, (2200, 1700))
+        self.assertEqual(self.window.pages[0].image.size, (3080, 2380))
         self.window.rotate(), self.window.rotate(), self.window.rotate()
         self.capture_now()
         self.assertEqual(len(self.window.pages), 2)

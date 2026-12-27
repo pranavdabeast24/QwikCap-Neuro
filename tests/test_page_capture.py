@@ -71,7 +71,7 @@ class PreparePageTests(unittest.TestCase):
         result = pc.prepare_page(self.photo)
         self.assertEqual(result.detected_by, "outline")
         self.assertEqual(result.size_inches, (8.5, 11.0))
-        self.assertEqual(result.image.size, (1700, 2200))
+        self.assertEqual(result.image.size, (round(8.5 * pc.CAPTURE_DPI), 11 * pc.CAPTURE_DPI))
         self.assertEqual(result.image.mode, "L")
         self.assertLess(corner_error(result.quad, DEFAULT_QUAD), .012)
         self.assertGreater(result.effective_dpi, 200)
@@ -88,7 +88,7 @@ class PreparePageTests(unittest.TestCase):
 
     def test_rotation_turns_the_finished_page(self):
         result = pc.prepare_page(self.photo, DEFAULT_QUAD, rotate=90)
-        self.assertEqual(result.image.size, (2200, 1700))
+        self.assertEqual(result.image.size, (11 * pc.CAPTURE_DPI, round(8.5 * pc.CAPTURE_DPI)))
         self.assertEqual(result.size_inches, (11.0, 8.5))
         with self.assertRaises(ValueError):
             pc.prepare_page(self.photo, DEFAULT_QUAD, rotate=45)
@@ -99,9 +99,11 @@ class PreparePageTests(unittest.TestCase):
 
     def test_lighting_is_flattened_so_paper_reads_white_and_ink_stays_dark(self):
         result = pc.prepare_page(simulate_photo(self.page, light=(.45, 1.0)), DEFAULT_QUAD)
-        paper = result.image.crop((1300, 1000, 1500, 1100))   # blank margin area
+        def area(*box):   # places on the form are given at 200 dots per inch
+            return result.image.crop(tuple(round(value * pc.CAPTURE_DPI / 200) for value in box))
+        paper = area(1300, 1000, 1500, 1100)   # blank margin area
         self.assertGreater(ImageStat.Stat(paper).mean[0], 225)
-        heading_box = result.image.crop((118, 118, 1582, 124))  # the drawn title frame
+        heading_box = area(118, 118, 1582, 124)  # the drawn title frame
         self.assertLess(ImageStat.Stat(heading_box).mean[0], 120)
 
     def test_flags_problems_a_person_can_fix_by_retaking(self):

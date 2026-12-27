@@ -211,6 +211,8 @@ def verify(output, dist, report):
     require(bundle.is_dir() and not archive.exists(), "Windows output missing or archive already exists")
     shutil.copyfile(APP / "docs/WINDOWS.md", bundle / "WINDOWS_README.md")
     shutil.copyfile(APP / "OWNERSHIP.md", bundle / "OWNERSHIP.md")
+    for name in ("setup-handwriting-windows.bat", "setup-handwriting-windows.ps1"):   # the optional handwriting reader
+        shutil.copyfile(APP / "tools" / name, bundle / name)
     report["currentStage"] = "distribution-notices-and-inventory"
     from tools.collect_windows_notices import collect
     inventory = collect(bundle)
