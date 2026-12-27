@@ -222,9 +222,9 @@ class CaptureWindow:
 
     @staticmethod
     def _open_camera(factory):
-        # Try the cameras best first. A camera that will not start (an iPhone on the cable
-        # without the QwikCap Camera app open, a camera busy in another app) must not hide
-        # the others: fall back to the next one and report why the better one was skipped.
+        # Try the cameras best first. A camera that will not start (for example, one busy in
+        # another app) must not hide the others: fall back to the next one and report why the
+        # better one was skipped.
         helper = factory()
         try:
             devices = helper.list_devices()
@@ -302,12 +302,9 @@ class CaptureWindow:
         if notice == self._active_notice:
             return
         self._active_notice = notice
-        device = next((d for d in self.devices if d.name == self.camera_var.get()), None)
-        phone = device is not None and (device.kind == "usb-phone" or "iphone" in device.name.casefold())
-        prefix = "Camera paused on the iPhone:" if phone else "Camera stopped:"
         if notice is not None:
-            self._say(f"{prefix} {notice}", error=True)
-        elif self.status.get().startswith(("Camera paused on the iPhone:", "Camera stopped:")):
+            self._say(f"Camera stopped: {notice}", error=True)
+        elif self.status.get().startswith("Camera stopped:"):
             self._say("Camera resumed.")
 
     def _job_done(self, name, result, error):
@@ -318,7 +315,7 @@ class CaptureWindow:
             self.helper, self.devices, device, info, skipped = result
             self.camera_box.configure(values=[d.name for d in self.devices])
             if device is None:
-                self._say("No camera found. Connect a USB document camera, or an iPhone with the cable and the QwikCap Camera app, then reopen this window.", error=True)
+                self._say("No USB camera found. Connect the document camera, then reopen this window.", error=True)
                 return
             self.camera_var.set(device.name)
             self._started(device, info)

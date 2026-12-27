@@ -48,7 +48,7 @@ class CameraError(RuntimeError):
 class CameraDevice:
     id: str
     name: str
-    kind: str   # "usb-phone", "continuity", "builtin" or "external"
+    kind: str   # "builtin" or "external"
     wired: bool = False
 
 
@@ -112,7 +112,7 @@ def is_document_camera(name: str) -> bool:
 
 
 def preferred_device(devices: list[CameraDevice]) -> CameraDevice | None:
-    """Prefer a wired iPhone, then a USB document camera, then another USB camera, then a built-in one."""
+    """Prefer a USB document camera, then another USB camera, then a built-in one."""
     ranked = ranked_devices(devices)
     return ranked[0] if ranked else None
 
@@ -120,16 +120,7 @@ def preferred_device(devices: list[CameraDevice]) -> CameraDevice | None:
 def ranked_devices(devices: list[CameraDevice]) -> list[CameraDevice]:
     """All devices, best first, in the order ``preferred_device`` picks them."""
     def rank(device: CameraDevice):
-        if device.kind == "usb-phone":
-            tier = 0
-        elif device.kind == "continuity" or any(word in device.name.casefold() for word in ("iphone", "ipad")):
-            tier = 1
-        elif device.kind == "external":
-            tier = 2
-        elif device.kind == "builtin":
-            tier = 3
-        else:
-            tier = 4
+        tier = {"external": 0, "builtin": 1}.get(device.kind, 2)
         return (tier, not is_document_camera(device.name), device.name.casefold())
     return sorted(devices, key=rank)
 

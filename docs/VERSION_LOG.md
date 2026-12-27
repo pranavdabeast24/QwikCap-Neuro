@@ -79,7 +79,11 @@ Reading took about 15 to 25 seconds per patient.
 
 ### After the tag
 
-Commits after `camera-2.1` do not change how the app works. They were needed to build it for Windows:
+**USB cameras only.** The iPhone option is removed: its connection code, the QwikCap Camera iPhone app, its tests
+and its instructions. The camera list now shows USB cameras only, so built-in cameras are no longer offered either.
+The tag `camera-2.1` still has the iPhone option.
+
+These earlier commits do not change how the app works. They were needed to build it for Windows:
 
 - `8c09d86`: tests updated for 280 dpi pages; the handwriting setup files are included in the Windows downloads.
 - `36c3eef`: a timing failure fixed in one iPhone connection test.

@@ -1,19 +1,19 @@
 # Capture forms from a camera (v2 preview)
 
 Camera capture works on Windows 10 or 11 and on a Mac, with the same window, buttons and steps.
-In the clinic, use **Windows with a USB document camera**. The iPhone app and the Mac are for development.
+In the clinic, use **Windows with a USB document camera**. The Mac is for development.
 
 QwikCap reads paper forms in two ways. Both end in the same review screen:
 
 - **Add documents**: scanned PDFs or photos, as in v1.
-- **Capture from camera**: a camera over the desk, connected **by cable only**.
+- **Capture from camera**: a USB camera over the desk, connected **by cable only**.
 
 The app has three parts that run at the same time:
 
 | Part | What it does | Code |
 |---|---|---|
 | 1. Ingestion | Add documents, or capture pages from a camera | `desktop.py`, `capture_window.py` |
-| 2. Wired camera link | A USB document camera, or an iPhone over its USB cable | `camera_helper.py` (Windows), `native_camera.swift` (Mac), `phone_camera.py`, `camera_sources.py`, `ios/QwikCapCamera` |
+| 2. Wired camera link | A USB document camera | `camera_helper.py` (Windows), `native_camera.swift` (Mac), `camera_sources.py` |
 | 3. Extraction | Reads the pages (unchanged from v1) | `pipeline.py` and the readers |
 
 While the app reads one form, you can keep capturing the next. Sent forms wait in line and are read in order.
@@ -23,16 +23,11 @@ While the app reads one form, you can keep capturing the next. Sent forms wait i
 The whole setup is a camera, the computer running QwikCap, and a cable between them.
 
 - **USB document cameras** (such as the IPEVO V4K) are plain USB cameras. They need no software or pairing.
-- **iPhone**: the **QwikCap Camera** app sends the camera view to the computer through the USB cable only.
-  It listens on the phone's internal loopback address, which only the cable link reaches. QwikCap
-  connects only to phones that Apple's USB service reports as connected by USB.
-- **Only cameras on a USB cable are offered.** On Windows that excludes network cameras, virtual cameras
-  and Phone Link cameras. On a Mac it excludes Apple's Continuity Camera, which needs Wi-Fi and Bluetooth
-  even when a cable is plugged in.
+- **Only USB cameras are offered.** Built-in cameras, network cameras, virtual cameras and phones used as
+  cameras are left out, on Windows and on a Mac.
 
 ## What is kept, and where
 
-- Nothing is saved on the iPhone. The app never touches the photo library.
 - With **Read from live video (no photo)** turned on (the default), no photo is taken: QwikCap keeps
   one full-size frame of the still page from the video stream.
 - That frame is written to a private temporary folder on the computer, straightened,
@@ -43,9 +38,6 @@ The whole setup is a camera, the computer running QwikCap, and a cable between t
   inside `%LOCALAPPDATA%\Temp`, which only your account (and administrators) can open.
 - The capture window shows only the last four digits of an MRN.
 - Preview frames stay in memory. Nothing is logged.
-- On the iPhone the camera view is covered in the app switcher and hidden while the screen is recorded
-  or mirrored. The camera turns off when the cable is unplugged, the Mac closes the link, or the app
-  leaves the screen.
 
 ## Set up a camera
 
@@ -59,15 +51,7 @@ On Windows, if the camera does not open:
 - Open **Settings › Privacy & security › Camera** and turn on **Camera access** and
   **Let desktop apps access your camera**.
 
-**iPhone:** install QwikCap Camera once ([steps](../ios/QwikCapCamera/README.md)). Then:
-
-1. Connect the iPhone to the computer with a USB cable. Tap **Trust** on the phone if it asks.
-   On Windows, install Apple's **Apple Devices** app from the Microsoft Store first; it provides the
-   USB service. Installing QwikCap Camera on the phone needs a Mac with Xcode.
-2. Open **QwikCap Camera**. Keep it on screen; the phone stays awake while QwikCap is connected.
-3. Mount the phone above the desk, camera down, about 30–40 cm (12–16 in) above the page.
-
-For either camera: put the page on a dark, plain surface, and use even light from above or both sides.
+Put the page on a dark, plain surface, and use even light from above or both sides.
 A single lamp to one side leaves a shadow across the page.
 
 ## Capture pages, one patient at a time
@@ -78,7 +62,7 @@ headache questionnaires, HIT-6, CSF form, imaging reports), in any order, and no
 1. In QwikCap choose **Capture from camera** (also in **File › Capture from camera…**).
    On a Mac, the first time, macOS asks to allow camera access for QwikCap, or for Terminal when running
    from source. On Windows, camera access is the Settings switch above.
-2. Pick the camera. An iPhone on a cable is chosen first, then a USB document camera. Both work the same way.
+2. Pick the camera if more than one is connected. A document camera is chosen before other USB cameras.
 3. Place a page. A green outline shows the page QwikCap sees. Press **Space** (**Capture page**) to take it.
    Nothing is captured until you press it.
 4. Each page is read on the computer at once: which form, which page of it, and the MRN on the sticker.
@@ -138,7 +122,7 @@ Set it up once per computer (about 5 GB): run `tools/setup-handwriting-windows.b
 
 Forms read best at 150–200 dots per inch. The window shows the camera's size when it starts.
 An 8-megapixel document camera (3264 × 2448) gives about 280 dpi on a letter page that fills the view.
-The iPhone app sends frames up to 12 megapixels (3024 × 4032), about 350 dpi. If QwikCap says "The page is small in the photo", move the camera closer.
+If QwikCap says "The page is small in the photo", move the camera closer.
 
 ## Run from source
 
@@ -168,19 +152,15 @@ detection can differ slightly. Check with `tools/verify_camera_workflow.py --ocr
 ## Tests and checks
 
 - `tests/test_page_capture.py`, `tests/test_camera_capture.py`, `tests/test_camera_sources.py`,
-  `tests/test_capture_window.py`, `tests/test_phone_camera.py`: the computer side, with stand-in cameras.
-  The iPhone tests run twice: over a Unix socket (Mac) and over loopback TCP (Windows).
+  `tests/test_capture_window.py`: the capture steps, with stand-in cameras.
 - `tests/test_camera_helper.py`: the Windows camera helper with a stand-in camera, driven through the app's
   camera client; with OpenCV installed it also reads a recorded document-camera stream.
 - `tools/verify_windows_release.py` (Windows build check): runs every test on Windows, then starts the
   bundled camera helper from the extracted app with no Python on PATH.
-- `tests/test_ios_camera_link.py`: the iPhone app's protocol code, compiled for the Mac with a stand-in camera,
-  checked on its own and together with the Mac's phone client.
 - `tools/verify_camera_capture.py`: turns the bundled fictional practice forms into simulated camera photos,
   reads them, and compares them with the scans.
 - `tests/test_capture_session.py`: sorting pages into patients (MRN changes, repeats, retakes, form order).
 - `tests/test_private_files.py`: owner-only temporary folders that are removed at exit and after a crash.
-- `tests/test_ios_privacy.py`: the iPhone app has no logging, file, network, photo-library or clipboard code.
 - `tools/verify_camera_workflow.py`: simulates desk sessions with the fictional clinic packet: patients
   one after another, a random subset of each patient's forms in random order, accidental repeats, and
   simulated camera photos. It checks every page lands with the right patient. With `--import` it also

@@ -109,5 +109,3 @@ qwikcap-project.json
 
 # Xcode user state and build output
 xcuserdata/
-/ios/**/build/
-/ios/**/DerivedData/

@@ -1,6 +1,6 @@
 // Local camera helper for live document capture. Uses only Apple frameworks
 // (AVFoundation, Vision, Core Image) and talks JSON lines over stdin/stdout.
-// It sees built-in, USB (UVC) and Continuity Camera (iPhone) devices.
+// It lists and opens USB (UVC) cameras only.
 // Invocation: native_camera            (long-running; exits when stdin closes)
 //
 // Commands, one JSON object per line on stdin:
@@ -12,7 +12,7 @@
 //   {"cmd":"quit"}
 // Events, one JSON object per line on stdout:
 //   {"event":"ready"}
-//   {"event":"devices","devices":[{"id":"…","name":"…","kind":"continuity|builtin|external","wired":true|false}]}
+//   {"event":"devices","devices":[{"id":"…","name":"…","kind":"external","wired":true}]}
 //   {"event":"started","device":"…","photoWidth":4032,"photoHeight":3024,"videoWidth":1920,"videoHeight":1440}
 //   {"event":"frame","jpeg":"<base64>","width":960,"height":720,"quad":[[x,y],[x,y],[x,y],[x,y]]|null}
 //   {"event":"captured","path":"…","width":4032,"height":3024,"quad":…|null}
@@ -42,34 +42,26 @@ func fail(_ code: String, _ message: String) {
     emit(["event": "error", "code": code, "message": message])
 }
 
+/// USB cameras only: built-in, wireless, phone and virtual cameras are left out.
 func videoDevices() -> [AVCaptureDevice] {
-    var types: [AVCaptureDevice.DeviceType] = [.builtInWideAngleCamera]
+    let type: AVCaptureDevice.DeviceType
     if #available(macOS 14.0, *) {
-        types += [.continuityCamera, .external]
+        type = .external
     } else {
-        types.append(.externalUnknown)
+        type = .externalUnknown
     }
-    return AVCaptureDevice.DiscoverySession(deviceTypes: types, mediaType: .video, position: .unspecified).devices
+    return AVCaptureDevice.DiscoverySession(deviceTypes: [type], mediaType: .video, position: .unspecified)
+        .devices.filter(isUSBCamera)
 }
 
-let transportBuiltIn: Int32 = 0x626C746E // 'bltn'
-let transportUSB: Int32 = 0x75736220     // 'usb '
+let transportUSB: Int32 = 0x75736220 // 'usb '
 
-func isContinuity(_ device: AVCaptureDevice) -> Bool {
-    if #available(macOS 14.0, *), device.deviceType == .continuityCamera {
-        return true
-    }
+func isUSBCamera(_ device: AVCaptureDevice) -> Bool {
+    // macOS can offer a nearby phone as a camera. It is never used, even on a cable.
     if #available(macOS 13.0, *), device.isContinuityCamera {
-        return true
+        return false
     }
-    return false
-}
-
-func deviceKind(_ device: AVCaptureDevice) -> String {
-    if isContinuity(device) {
-        return "continuity"
-    }
-    return device.deviceType == .builtInWideAngleCamera ? "builtin" : "external"
+    return device.transportType == transportUSB
 }
 
 /// Creates `path` owner-only (0600) from the start; never follows a link or replaces a file.
@@ -90,14 +82,6 @@ func writePrivateFile(_ data: Data, to path: String) -> Bool {
     Darwin.close(descriptor)
     if !complete { unlink(path) }
     return complete
-}
-
-func isWired(_ device: AVCaptureDevice) -> Bool {
-    if isContinuity(device) {
-        return false
-    }
-    let transport = device.transportType
-    return transport == transportBuiltIn || transport == transportUSB
 }
 
 /// The most confident page outline in an image, or nil.
@@ -136,7 +120,7 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
         switch command {
         case "list":
             let devices: [[String: Any]] = videoDevices().map {
-                ["id": $0.uniqueID, "name": $0.localizedName, "kind": deviceKind($0), "wired": isWired($0)]
+                ["id": $0.uniqueID, "name": $0.localizedName, "kind": "external", "wired": true]
             }
             emit(["event": "devices", "devices": devices])
         case "start":
@@ -209,14 +193,9 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
             fail("device", "That camera is no longer connected.")
             return
         }
-        guard isWired(device) else {
-            // Continuity, network and virtual cameras are never used, even if asked for.
-            fail("device", "This camera is not connected by cable. QwikCap uses wired cameras only.")
-            return
-        }
         let session = AVCaptureSession()
         session.beginConfiguration()
-        let format = deviceKind(device) == "external" ? largestFormat(device) : nil
+        let format = largestFormat(device)
         if format == nil, session.canSetSessionPreset(.photo) {
             session.sessionPreset = .photo
         }

@@ -36,8 +36,8 @@ class FakeHelper:
 
     def list_devices(self):
         return [
-            CameraDevice("cam", "FaceTime HD Camera", "builtin", wired=True),
-            CameraDevice("phone", "Test iPhone Camera", "external", wired=True),
+            CameraDevice("cam", "Brio 100", "external", wired=True),
+            CameraDevice("doc", "IPEVO V4K", "external", wired=True),
         ]
 
     def start(self, device, preview_width=960):
@@ -150,10 +150,10 @@ class CaptureWindowTests(unittest.TestCase):
             self.show(DEFAULT_QUAD, sequence)
             time.sleep(.02)
 
-    def test_opens_the_iphone_and_auto_captures_each_new_page_once(self):
+    def test_opens_the_document_camera_and_auto_captures_each_new_page_once(self):
         self.window.auto_var.set(True)
-        self.assertEqual(self.helper.started.id, "phone")
-        self.assertIn("Test iPhone Camera", self.window.status.get())
+        self.assertEqual(self.helper.started.id, "doc")
+        self.assertIn("IPEVO V4K", self.window.status.get())
         self.assertIn("Live video is 1920 × 1440.", self.window.status.get())
         self.assertIn("4032 × 3024", self.window.status.get())
         self.hold_still(1)
@@ -320,21 +320,15 @@ class CaptureWindowTests(unittest.TestCase):
         self.assertIn("No pages captured for this patient yet", self.window.status.get())
         self.assertEqual(self.handed, [])
 
-    def test_phone_notice_is_shown_as_error_and_cleared_when_resumed(self):
-        with patch.object(capture_window, "NOTICE_POLL_SECONDS", .01):
-            self.helper.notice_text = "QwikCap Camera left the screen."
-            self.assertTrue(pump(self.root, lambda: "Camera paused on the iPhone: QwikCap Camera left the screen." in self.window.status.get()))
-            self.assertEqual(self.window.status_label.cget("style"), "Error.TLabel")
-            self.helper.notice_text = None
-            self.assertTrue(pump(self.root, lambda: "Camera paused on the iPhone" not in self.window.status.get()))
-            self.assertEqual(self.window.status_label.cget("style"), "Small.TLabel")
-
     def test_a_document_camera_that_stops_is_reported(self):
         with patch.object(capture_window, "NOTICE_POLL_SECONDS", .01):
-            self.window.camera_var.set("FaceTime HD Camera")
+            self.window.camera_var.set("IPEVO V4K")
             self.helper.notice_text = "The camera stopped sending pictures. Check its USB cable, then choose it again."
             self.assertTrue(pump(self.root, lambda: self.window.status.get().startswith("Camera stopped: The camera stopped")))
             self.assertEqual(self.window.status_label.cget("style"), "Error.TLabel")
+            self.helper.notice_text = None
+            self.assertTrue(pump(self.root, lambda: self.window.status.get() == "Camera resumed."))
+            self.assertEqual(self.window.status_label.cget("style"), "Small.TLabel")
 
     def test_closing_offers_to_send_the_last_patient(self):
         self.window.auto_var.set(False)
@@ -513,23 +507,23 @@ class CaptureWindowTests(unittest.TestCase):
         self.assertIn("could not be saved", self.window.status.get())
 
     def test_falls_back_to_next_camera_when_preferred_camera_fails(self):
-        helper = FakeHelper(fail_ids={"phone": "Open the QwikCap Camera app"})
+        helper = FakeHelper(fail_ids={"doc": "Close other apps that use it."})
         window = capture_window.CaptureWindow(
             self.root, self.on_finish, helper_factory=lambda: helper, identify=self.identify
         )
         try:
             self.assertTrue(pump(self.root, lambda: window.helper is helper))
             self.assertEqual(helper.started.id, "cam")
-            self.assertIn("Using FaceTime HD Camera", window.status.get())
-            self.assertIn("Test iPhone Camera was skipped", window.status.get())
-            self.assertEqual([d.id for d in window.devices], ["cam", "phone"])
-            self.assertEqual(list(window.camera_box.cget("values")), ["FaceTime HD Camera", "Test iPhone Camera"])
+            self.assertIn("Using Brio 100", window.status.get())
+            self.assertIn("IPEVO V4K was skipped", window.status.get())
+            self.assertEqual([d.id for d in window.devices], ["cam", "doc"])
+            self.assertEqual(list(window.camera_box.cget("values")), ["Brio 100", "IPEVO V4K"])
         finally:
             window.close()
 
     def test_reports_every_distinct_error_when_all_cameras_fail(self):
         helper = FakeHelper(fail_ids={
-            "phone": "Open the QwikCap Camera app.",
+            "doc": "Check its USB cable.",
             "cam": "Close other apps that use it.",
         })
         window = capture_window.CaptureWindow(
@@ -540,9 +534,9 @@ class CaptureWindowTests(unittest.TestCase):
             self.assertTrue(helper.closed)
             self.assertIsNone(window.helper)
             status = window.status.get()
-            self.assertIn("Test iPhone Camera", status)
-            self.assertIn("Open the QwikCap Camera app.", status)
-            self.assertIn("FaceTime HD Camera", status)
+            self.assertIn("IPEVO V4K", status)
+            self.assertIn("Check its USB cable.", status)
+            self.assertIn("Brio 100", status)
             self.assertIn("Close other apps that use it.", status)
         finally:
             window.close()

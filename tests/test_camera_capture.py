@@ -43,7 +43,7 @@ FAKE_HELPER = textwrap.dedent(r'''
             if MODE == "wired":
                 emit({"event": "devices", "devices": [
                     {"id": "w-true", "name": "USB Doc", "kind": "external", "wired": True},
-                    {"id": "w-false", "name": "Continuity", "kind": "continuity", "wired": False},
+                    {"id": "w-false", "name": "Virtual Camera", "kind": "external", "wired": False},
                     {"id": "w-int", "name": "Int Flag", "kind": "external", "wired": 1},
                     {"id": "w-str", "name": "Str Flag", "kind": "external", "wired": "true"},
                     {"id": "w-missing", "name": "No Flag", "kind": "builtin"}]})
@@ -51,7 +51,7 @@ FAKE_HELPER = textwrap.dedent(r'''
             emit({"event": "devices", "devices": [
                 {"id": "cam-1", "name": "FaceTime HD Camera", "kind": "builtin", "wired": True},
                 {"id": "doc-1", "name": "IPEVO V4K", "kind": "external", "wired": True},
-                {"id": "phone-1", "name": "Test iPhone Camera", "kind": "external", "wired": True},
+                {"id": "usb-1", "name": "Brio 100", "kind": "external", "wired": True},
                 {"bad": "entry"}]})
         elif name == "start":
             if MODE == "deny":
@@ -114,10 +114,10 @@ class FakeHelperTests(unittest.TestCase):
         if os.name != "nt":   # Windows keeps the user's Temp folder private through its ACL
             self.assertEqual(oct(folder.stat().st_mode & 0o777), "0o700")
         devices = helper.list_devices()
-        self.assertEqual([d.id for d in devices], ["cam-1", "doc-1", "phone-1"])
+        self.assertEqual([d.id for d in devices], ["cam-1", "doc-1", "usb-1"])
         self.assertTrue(all(d.wired for d in devices))
         self.assertIsNone(helper.notice())
-        self.assertEqual(cc.preferred_device(devices).id, "phone-1")
+        self.assertEqual(cc.preferred_device(devices).id, "doc-1")
         info = helper.start(devices[2])
         self.assertEqual(info, {"photoWidth": 4032, "photoHeight": 3024, "videoWidth": 1920, "videoHeight": 1440})
         frame = self.wait_for_frame(helper, 2)
@@ -169,25 +169,18 @@ class FakeHelperTests(unittest.TestCase):
         other = cc.CameraDevice("z", "Virtual Camera", "virtual")
         builtin = cc.CameraDevice("a", "FaceTime HD Camera", "builtin", wired=True)
         usb = cc.CameraDevice("b", "IPEVO V4K", "external", wired=True)
-        continuity = cc.CameraDevice("c", "Someone's Camera", "continuity")
-        usb_phone = cc.CameraDevice("d", "iPhone (USB cable)", "usb-phone", wired=True)
         self.assertIsNone(cc.preferred_device([]))
         self.assertEqual(cc.preferred_device([other, builtin]), builtin)
         self.assertEqual(cc.preferred_device([builtin, usb]), usb)
-        self.assertEqual(cc.preferred_device([builtin, usb, continuity]), continuity)
-        self.assertEqual(cc.preferred_device([builtin, usb, continuity, usb_phone]), usb_phone)
-        self.assertEqual(cc.preferred_device([builtin, usb, usb_phone]), usb_phone)
 
     def test_ranked_devices_order(self):
         other = cc.CameraDevice("z", "Virtual Camera", "virtual")
         builtin = cc.CameraDevice("a", "FaceTime HD Camera", "builtin", wired=True)
         usb = cc.CameraDevice("b", "IPEVO V4K", "external", wired=True)
         generic_usb = cc.CameraDevice("e", "Brio 100", "external", wired=True)
-        continuity = cc.CameraDevice("c", "Someone's Camera", "continuity")
-        usb_phone = cc.CameraDevice("d", "iPhone (USB cable)", "usb-phone", wired=True)
         self.assertEqual(
-            cc.ranked_devices([builtin, other, usb, generic_usb, usb_phone, continuity]),
-            [usb_phone, continuity, usb, generic_usb, builtin, other],
+            cc.ranked_devices([builtin, other, generic_usb, usb]),
+            [usb, generic_usb, builtin, other],
         )
 
     def test_unsupported_platform_says_how_to_continue(self):

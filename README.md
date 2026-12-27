@@ -107,7 +107,7 @@ Calculated fields, such as a total score, are left blank on purpose. REDCap calc
 - **More buttons:** **Advanced › Show advanced controls** shows the less-used tools.
 - **Practice files:** [synthetic patient forms](datasets/sih-variants-synthetic/README.md) are included for testing.
   All patients in them are fictional.
-- **Camera capture (v2 preview, Windows and Mac):** read forms from a USB document camera or an iPhone on a cable,
+- **Camera capture (v2 preview, Windows and Mac):** read forms from a USB document camera,
   with no Wi-Fi or Bluetooth. See [Capture forms from a camera](docs/CAMERA_CAPTURE.md).
 
 This is a prototype. Review every answer before you export. [Known limits](docs/V1_PROTOTYPE.md) ·
