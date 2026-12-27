@@ -229,7 +229,14 @@ class HelperTests(unittest.TestCase):
     def test_an_unplugged_camera_is_reported_and_released(self):
         self.fail_after = 10
         self.send(cmd="start", device=self.doc_id())
-        lost = self.out.wait(lambda e: e["event"] == "error" and e["code"] == "camera")
+        # The helper gives up after 40 failed reads with a pause after each: about 2 seconds, but several
+        # times that on a busy build computer whose pauses run long.
+        started = time.monotonic()
+        try:
+            lost = self.out.wait(lambda e: e["event"] == "error" and e["code"] == "camera", timeout=30)
+        except AssertionError:
+            self.fail(f"The lost camera was not reported: {self.sources[0].reads} reads "
+                      f"in {time.monotonic() - started:.1f} s")
         self.assertIn("USB cable", lost["message"])
         self.assertTrue(self.sources[0].released)
 
