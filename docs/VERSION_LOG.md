@@ -82,6 +82,11 @@ Reading took about 15 to 25 seconds per patient.
 **USB cameras only.** The iPhone option is removed: its connection code, the QwikCap Camera iPhone app, its tests
 and its instructions. The camera list now shows USB cameras only, so built-in cameras are no longer offered either.
 The tag `camera-2.1` still has the iPhone option.
+Commit `c535d17`. Build result on Windows: 541 tests run, none failed; fewer than before because the iPhone tests are gone.
+([Installer build](https://github.com/pranavdabeast24/QwikCap-Neuro/actions/runs/52069863687),
+[portable build](https://github.com/pranavdabeast24/QwikCap-Neuro/actions/runs/52069866180)). Not yet tried with a camera.
+On GitHub's Mac, one test of the Windows camera helper fails (`test_an_unplugged_camera_is_reported_and_released`),
+so GitHub does not produce a Mac download. It passes on Windows. The Mac app was built locally.
 
 These earlier commits do not change how the app works. They were needed to build it for Windows:
 
