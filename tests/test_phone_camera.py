@@ -117,6 +117,8 @@ class FakePhone:
                         "message": "QwikCap Camera is already connected to another Mac.",
                     }
                 )
+                # Closing with the client's hello still unread makes TCP on Windows discard the message above.
+                read_frame(self.sock)
                 return
 
             while True:
