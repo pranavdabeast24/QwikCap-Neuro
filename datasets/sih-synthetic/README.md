@@ -46,31 +46,6 @@ From the repository root on macOS or Linux, check PDF and evaluator hashes:
 (cd datasets/sih-synthetic/evaluation && shasum -a 256 -c SHA256SUMS.txt)
 ```
 
-After configuring the pinned Python environment, verify the existing app exports without changing them:
-
-```sh
-python tools/verify_actual_pace_readout.py --expected-json datasets/sih-synthetic/evaluation/train-expected.json --census-json datasets/sih-synthetic/evaluation/train-form-census.json --xlsx examples/quickcap-actual-train-readout.xlsx
-python tools/verify_actual_pace_readout.py --expected-json datasets/sih-synthetic/evaluation/test-expected-comparator.json --census-json datasets/sih-synthetic/evaluation/test-form-census.json --xlsx examples/qwikcap-supplied-test-reviewed-readout.xlsx
-```
-
-Both commands require `readout_passed: true`, 2,560 matched cells, and exit code zero. Use `.venv/bin/python` on Mac or `.venv\Scripts\python.exe` on Windows when the environment is not activated.
-
-For a new raw train extraction run, choose a fresh output path:
-
-```sh
-python tools/extract_pace_dataset.py --forms-dir datasets/sih-synthetic/train/forms --output verification/supplied-train-raw.json
-python tools/verify_actual_pace_readout.py --expected-json datasets/sih-synthetic/evaluation/train-expected.json --census-json datasets/sih-synthetic/evaluation/train-form-census.json --xlsx examples/quickcap-actual-train-readout.xlsx --extraction-json verification/supplied-train-raw.json
-```
-
-For a regression replay on the already-used test set, choose another fresh output path:
-
-```sh
-python tools/extract_pace_dataset.py --forms-dir datasets/sih-synthetic/test/forms --output verification/supplied-test-raw.json
-python tools/verify_actual_pace_readout.py --expected-json datasets/sih-synthetic/evaluation/test-expected-comparator.json --census-json datasets/sih-synthetic/evaluation/test-form-census.json --xlsx examples/qwikcap-supplied-test-reviewed-readout.xlsx --extraction-json verification/supplied-test-raw.json
-```
-
-With raw diagnostics, the current verifier returns exit code one for the nine unsupported train totals, or the eight test totals and known raw text omission. Inspect `readout_passed` separately from `raw_diagnostics_passed` and inspect `document_diagnostics`. A reviewed workbook can pass while raw extraction retains those documented coverage failures. Do not remove totals or alter the verifier to obtain a green combined result.
-
-These commands are diagnostics, not a native desktop walkthrough. To create another reviewed workbook, follow [the PACE walkthrough](../../docs/PACE_PRINTED_WALKTHROUGH.md), upload only forms, confirm the patient groups, review every source value, approve the rows, confirm the mapping, and export through QwikCap. Actual supplied-packet GUI evidence is Mac-specific. Windows generated-fixture acceptance is separate.
+To create another reviewed workbook, follow [the PACE walkthrough](../../docs/PACE_PRINTED_WALKTHROUGH.md), upload only forms, confirm the patient groups, review every source value, approve the rows, confirm the mapping, and export through QwikCap. Actual supplied-packet GUI evidence is Mac-specific. Windows generated-fixture acceptance is separate.
 
 The earlier [app-authored practice kit](../../examples/pace-synthetic-practice.zip) is supplemental software coverage. It is not this supplied evaluation packet. This inclusion grants no public redistribution rights for third-party instrument content.

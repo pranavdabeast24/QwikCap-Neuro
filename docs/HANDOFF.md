@@ -51,14 +51,13 @@ Keep existing saved-file formats, worker names, environment variables, and platf
 
 ## Check a change
 
-Run the source tests and the checks relevant to your change.
-Test the built worker after changing package resources.
-Open the real app after changing its interface.
+There are no automated tests. Open the real app and try your change.
+Try the built app too after changing package resources.
 Use fictional data only.
 The owner confirmed that the currently supplied packets and reviewed example exports are synthetic, including the four [original patient intake PDFs](../datasets/sih-variants-synthetic/README.md).
 Their repeated synthetic-data confirmation is not needed. See [field coverage](FIELD_COVERAGE.md) before interpreting blank export cells.
 
-The [test summary](TESTING.md) links the exact results and commands.
+The [test summary](TESTING.md) links the earlier results.
 The supplied test set has already been used.
 Use new held-out documents for a new independent accuracy claim.
 Keep historical scores separate from later changes and regression checks.

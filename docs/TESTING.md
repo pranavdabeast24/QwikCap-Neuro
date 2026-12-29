@@ -1,5 +1,8 @@
 # What has been tested
 
+The automated tests were removed on December 28, 2026. Changes are now checked by using the app.
+The results below are records from before then. The tests they mention are in Git history, up to commit `35debe8`.
+
 The [four-patient export coverage audit](testing/FIELD_COVERAGE_2026-11-20.md) explains the supplied one-patient CSV and the detected-field visibility correction.
 
 The owner accepted the basic v1 workflow on November 20, 2026. [Prototype status](V1_PROTOTYPE.md) distinguishes that feedback from measured accuracy and the incomplete four-document audit.
@@ -49,19 +52,9 @@ The sample PDFs contain native text, including handwriting-style fonts.
 They do not test real handwriting or camera capture.
 Live REDCap import and a person-driven Windows laptop trial remain unverified.
 
-## Run the checks
+## Check a change
 
-From the configured source folder:
-
-```sh
-python -m unittest discover -s tests -v
-python tools/verify_sih_clinic.py --output verification/sih-clinic
-python tools/verify_pace_auto.py --output verification/pace-auto
-```
-
-The acceptance commands create separate fictional examples.
-They do not test the supplied packet or operate the desktop interface.
-Use `tools/replay_pace_packets.py` for the supplied packet, as described in the current verification record.
-Use the [walkthrough](SIH_CLINIC_WORKFLOW.md) for that workflow.
+Open the app and follow the [walkthrough](SIH_CLINIC_WORKFLOW.md) with fictional forms.
+For camera changes, use the real document camera.
 
 [All test records](testing/README.md) include commands, file hashes, older PACE results, and package evidence.

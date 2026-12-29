@@ -53,11 +53,4 @@ The shared limits are 600 active fields and destination columns. A patient bundl
 
 Interactive forms and visual annotations that cannot be represented faithfully are rejected with a flattened/scanned-copy instruction. Originals are never overwritten. Inputs currently accepted by patient bundling are PDFs; the separate individual-form route also supports the existing image formats.
 
-Run the [portable PACE acceptance tool](../tools/verify_pace_flow.py) using the pinned source environment:
-
-```sh
-.venv/bin/python tools/verify_pace_flow.py
-.venv/bin/python tools/verify_pace_flow.py --bundle dist/macos/QwikCap.app --output verification/pace-bundle
-```
-
-The tool generates fictional forms and an independent answer key. It checks two original PDFs becoming one patient row, masks, instrument-specific codes, date normalization and raw evidence, blank versus zero, mapping and approval gates, all 512 CSV/XLSX headers and cells, original PDF preservation and project reopening. It does not read the supplied reference PDF or a dataset, test actual handwriting, or validate a live REDCap import. The separate packaged printed-reader check is `tools/verify_pace_printed.py`. Both run in the [11-stage Windows acceptance](testing/WINDOWS_PRINTED_PACE_2026-11-18.md); actual supplied-dataset UI results are Mac-specific.
+There are no automated checks. Earlier results are in [the test summary](TESTING.md). They did not cover actual handwriting or a live REDCap import.

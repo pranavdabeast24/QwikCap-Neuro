@@ -16,8 +16,6 @@ The 2026-11-17 study reference assets are separate from the generated fictional 
 | `study_profiles/pace.json` | `e8a2c021405da7defead007e9f8e7f5f3852ae926c35f2fb687a474e6f8faf53` |
 | `spreadsheets/pace-import-template.csv` | `cdcd6ba3a0449bcde17cb1049c026572bd1224e55bad32084fc9c579bcb9fd8e` |
 
-`tools/verify_pace_flow.py` generates new fictional forms for patient-bundle acceptance. Its generated source PDFs, source-bearing projects and exports remain ignored verification outputs.
-
 The original practice fixtures were generated for this prototype and contain fictional records. The separately [supplied earlier PACE printed packet](datasets/sih-synthetic/README.md) is included at the owner's request. It contains 111 unchanged original PDFs, including 28 train forms, 27 test forms, their 55 answer keys, and the index. Its hash manifest and independent evaluation files travel with the clone. This is the packet used for the historical PACE results below. Source-bearing projects and unreviewed outputs remain excluded.
 
 `examples/quickcap-actual-train-readout.xlsx` is a byte-identical copy of the native desktop export from 28 fictional train PDFs, combined into five patient rows. All 2,560 destination cells and 512 ordered headers passed independent verification, with zero manual value corrections. Its SHA-256 is `f8aae166a92cbe5815f6008cf1fc85bc90651fbd5b47cb03e21198cb5f978a03`. See [the actual-dataset report](docs/testing/actual-pace-dataset-2026-11-18.md) for the coverage limits, including nine total-score entries absent from the supplied destination template.
@@ -26,7 +24,7 @@ The original practice fixtures were generated for this prototype and contain fic
 
 `generate_samples.py` documents and regenerates the fictional PDF/image samples and their answer key. The included blank spreadsheet templates were authored for this prototype; their source generator is not shipped because it used a workstation-specific path. `spreadsheets/template-manifest.json` records the intended example field associations. SHA-256 below identifies the exact staged files, not a clinical validation claim.
 
-Use `python -m unittest discover -s tests -v` for the portable source tests after installing the pinned dependencies. `verify_samples.py` and `verify_spreadsheet_flow.py` generate ignored local verification outputs; the latter also generates ignored filled example spreadsheets. They must use fictional inputs only. The browser README retains historical references to filled examples and verification reports that are deliberately excluded from this clean source repository.
+The browser README retains historical references to filled examples and verification reports that are deliberately excluded from this clean source repository.
 
 The ten clean printed English practice forms do not establish accuracy for other layouts, handwriting, or capture devices. Windows OCR and packaging acceptance are recorded in [the testing guide](docs/TESTING.md). A person-driven Windows walkthrough of the supplied packet and native desktop drag behavior remain unverified. Current REDCap-shaped exports have not been validated against a live REDCap project. Review every value against its source.
 

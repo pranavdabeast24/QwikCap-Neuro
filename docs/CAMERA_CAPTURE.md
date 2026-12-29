@@ -147,28 +147,11 @@ On Windows, `pip install -r requirements.txt` also installs OpenCV, which the Wi
 ```
 
 The Windows app reads pages with Tesseract instead of Apple's text recognition, so form, page and MRN
-detection can differ slightly. Check with `tools/verify_camera_workflow.py --ocr tesseract`.
+detection can differ slightly.
 
-## Tests and checks
+## Check a change
 
-- `tests/test_page_capture.py`, `tests/test_camera_capture.py`, `tests/test_camera_sources.py`,
-  `tests/test_capture_window.py`: the capture steps, with stand-in cameras.
-- `tests/test_camera_helper.py`: the Windows camera helper with a stand-in camera, driven through the app's
-  camera client; with OpenCV installed it also reads a recorded document-camera stream.
-- `tools/verify_windows_release.py` (Windows build check): runs every test on Windows, then starts the
-  bundled camera helper from the extracted app with no Python on PATH.
-- `tools/verify_camera_capture.py`: turns the bundled fictional practice forms into simulated camera photos,
-  reads them, and compares them with the scans.
-- `tests/test_capture_session.py`: sorting pages into patients (MRN changes, repeats, retakes, form order).
-- `tests/test_private_files.py`: owner-only temporary folders that are removed at exit and after a crash.
-- `tools/verify_camera_workflow.py`: simulates desk sessions with the fictional clinic packet: patients
-  one after another, a random subset of each patient's forms in random order, accidental repeats, and
-  simulated camera photos. It checks every page lands with the right patient. With `--import` it also
-  reads each patient with the PACE import.
+There are no automated tests. Connect the document camera, open QwikCap, and capture a few fictional forms.
 
-```bash
-.venv/bin/python tools/verify_camera_capture.py
-```
-
-Last result: 97.6% of scanned words read the same from the simulated camera (9 forms, 26 pages).
+Last simulated-camera result, before the automated checks were removed: 97.6% of scanned words read the same from the simulated camera (9 forms, 26 pages).
 Checkbox and circle marks matched the clean page within one tick, or the page showed a retake warning.

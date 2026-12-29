@@ -75,9 +75,18 @@ Reading took about 15 to 25 seconds per patient.
   camera, and the Windows model setup has never been run.
 - Windows reads with Tesseract, which is weaker on handwriting than Apple's reader, so expect more blanks there.
 - On Windows, sideways or upside-down pages are not turned automatically.
-- The new reading files have no tests of their own.
 
 ### After the tag
+
+**Automated tests removed (2026-12-28).** The `tests` folder, the `verify_*` checking scripts,
+`tools/replay_pace_packets.py` and the GitHub workflow "Verify Windows portable desktop" are gone. "Build QwikCap
+desktop" still makes the Mac and Windows downloads, without testing them first. The app itself is unchanged.
+From here on, changes are checked by using the app with the document camera. The tests are still in Git history,
+up to commit `35debe8`. To bring them back:
+
+```bash
+git restore --source 35debe8 -- tests 'tools/verify_*.py' tools/replay_pace_packets.py 'verify_*.py' .github/workflows/windows-build.yml
+```
 
 **USB cameras only.** The iPhone option is removed: its connection code, the QwikCap Camera iPhone app, its tests
 and its instructions. The camera list now shows USB cameras only, so built-in cameras are no longer offered either.

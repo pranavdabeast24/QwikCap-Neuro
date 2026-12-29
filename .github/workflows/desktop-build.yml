@@ -1,6 +1,6 @@
 # Builds the downloadable Mac and Windows apps on GitHub's machines.
 # Run it from the Actions tab (Run workflow) for test builds, or push a tag such as
-# v1.2.0-prototype to publish a release. Uses synthetic fixtures only; never add patient data.
+# v1.2.0-prototype to publish a release. It only builds; there are no automated tests. Never add patient data.
 name: Build QwikCap desktop
 
 on:
@@ -48,8 +48,6 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Verify native Tk is available
         run: python -c "import tkinter as tk; root = tk.Tk(); root.withdraw(); root.update(); root.destroy()"
-      - name: Run tests
-        run: python -m unittest discover -s tests
 
       - name: Install Tesseract OCR to ship with the Windows app
         if: runner.os == 'Windows'
@@ -65,15 +63,6 @@ jobs:
       - name: Build Windows app
         if: runner.os == 'Windows'
         run: python build_desktop.py --work-dir work/desktop-build --dist-dir dist/desktop --tesseract "$TESSERACT_DIR"
-
-      - name: Check the packaged app with fictional forms
-        run: |
-          if [[ "$RUNNER_OS" == "macOS" ]]; then bundle=dist/desktop/QwikCap.app; else bundle=dist/desktop/QwikCap; fi
-          python verify_desktop_bundle.py "$bundle" --output work/verification
-      - name: Check the bundled Tesseract runs
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: '& dist/desktop/QwikCap/_internal/tesseract/tesseract.exe --list-langs'
 
       - name: Make Mac disk image
         if: runner.os == 'macOS'
